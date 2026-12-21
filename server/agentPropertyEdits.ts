@@ -59,9 +59,7 @@ export const inspectInstances = z
     field: partFieldKey.optional(),
     slot: z.string().min(1).optional(),
   })
-  .describe(
-    'List linked instances 20 at a time. Supply instance_id with a property or a plain text slot. Use part with field set to "text" or {"style":"color"} to inspect a local override, or part alone to reset it. Use swap_to with a replacement component ID for a keyed child. Use edit_overrides=true only for rich slots. Use reset_instance=true, reset_slot_owner=true or detach_instance=true to inspect the corresponding operation.',
-  )
+  .describe('List or inspect linked component instances to obtain bindings for update_instances.')
 
 const ownerBinding = z.strictObject({
   instance_id: z.string(),
@@ -115,81 +113,85 @@ const binding = observation.extend({
   value: z.string().nullable(),
 })
 
-export const instanceDetach = observation
-  .omit({ parent: true })
-  .describe(
-    'Copy the binding from inspect_instances with detach_instance=true. Detach an outer instance while keeping its contents and linked children. Send it alone.',
-  )
+/* The shape each guarded edit really has. `guardedEntries` parses every call
+   against these, so they are what the operation accepts; the exports below are
+   only what `update_instances` advertises. */
+const strictInstanceDetach = observation.omit({ parent: true })
 
-export const overrideEdit = z
-  .strictObject({
-    binding: observation.omit({ parent: true }).extend({ definitions: overrideChanges.shape.definitions }),
-    parts: overrideChanges.shape.parts,
-  })
-  .describe(
-    'Copy the edit_overrides binding. Use only returned slot keys. A slot replaces all contents including placed children. A null value restores the default fill. Send alone.',
-  )
-export const slotOwnerReset = observation
-  .omit({ parent: true })
-  .describe(
-    'Copy the binding from inspect_instances with reset_slot_owner=true. Clears all slot contents, placed children and other assignments on an outer instance. Send it alone.',
-  )
+const strictOverrideEdit = z.strictObject({
+  binding: observation.omit({ parent: true }).extend({ definitions: overrideChanges.shape.definitions }),
+  parts: overrideChanges.shape.parts,
+})
 
-export const instanceReset = observation
-  .extend({ overrides_json: z.string() })
-  .describe(
-    'Copy the binding from inspect_instances with reset_instance=true. Clears assignments inside this instance, including nested edits. Keeps its placement.',
-  )
+const strictSlotOwnerReset = observation.omit({ parent: true })
 
-export const childSwap = instanceReset
-  .extend({
-    parent: parentBinding,
-    replacement: z.strictObject({ component_id: z.string(), revision: z.int().nonnegative() }),
-  })
-  .describe(
-    'Copy the complete binding from inspect_instances with swap_to. Replaces a keyed child with the new component at its defaults. Check overrides_json for edits that will be removed.',
-  )
+const strictInstanceReset = observation.extend({ overrides_json: z.string() })
 
-export const partReset = observation
-  .extend({
-    part: z.string().min(1),
-    override: z.strictObject({
-      text: z.string().optional(),
-      style: keyed(z.string().nullable()).optional(),
-    }),
-  })
-  .describe('Copy the complete binding from inspect_instances with part. Reset just that part to the template.')
+const strictChildSwap = strictInstanceReset.extend({
+  parent: parentBinding,
+  replacement: z.strictObject({ component_id: z.string(), revision: z.int().nonnegative() }),
+})
 
-export const slotEdit = z.strictObject({
+const strictPartReset = observation.extend({
+  part: z.string().min(1),
+  override: z.strictObject({
+    text: z.string().optional(),
+    style: keyed(z.string().nullable()).optional(),
+  }),
+})
+
+const strictSlotEdit = z.strictObject({
   binding: observation
     .omit({ parent: true })
-    .extend({ part: z.string().min(1), slot: z.string().min(1), value: z.string() })
-    .describe('Copy the complete binding from inspect_instances with slot.'),
-  next: z.string().describe('Plain text. Use the template text to resume inheritance.'),
+    .extend({ part: z.string().min(1), slot: z.string().min(1), value: z.string() }),
+  next: z.string(),
 })
 
+const strictPartEdit = z.strictObject({
+  binding: observation.extend({
+    part: z.string().min(1),
+    field: partFieldKey,
+    assignment: fieldAssignment,
+    value: z.string().nullable(),
+  }),
+  next: fieldAssignment,
+})
+
+const strictPropertyEdit = z.strictObject({
+  binding,
+  next: z.string().nullable(),
+})
+
+/* A binding is a receipt: inspect_instances hands one out and the agent sends
+   it back unread, so `update_instances` advertises it as an opaque object
+   rather than spelling its fields out nine times in every tools/list. The
+   strict shapes above still decide what the operation accepts, and a binding
+   that does not fit one is refused with the field that failed. */
+const opaqueBinding = keyed(z.unknown())
+
+export const instanceDetach = opaqueBinding.describe(
+  'Binding from inspect_instances(detach_instance=true); send alone.',
+)
+export const overrideEdit = z
+  .strictObject({ binding: opaqueBinding, parts: overrideChanges.shape.parts })
+  .describe('Binding from inspect_instances(edit_overrides=true) and slot parts; send alone.')
+export const slotOwnerReset = opaqueBinding.describe(
+  'Binding from inspect_instances(reset_slot_owner=true); send alone.',
+)
+export const instanceReset = opaqueBinding.describe('Binding from inspect_instances(reset_instance=true).')
+export const childSwap = opaqueBinding.describe('Binding from inspect_instances(swap_to).')
+export const partReset = opaqueBinding.describe('Binding from inspect_instances(part).')
+export const slotEdit = z.strictObject({
+  binding: opaqueBinding.describe('Binding from inspect_instances(slot).'),
+  next: z.string().describe('Plain text; use template text to inherit.'),
+})
 export const partEdit = z.strictObject({
-  binding: observation
-    .extend({
-      part: z.string().min(1),
-      field: partFieldKey,
-      assignment: fieldAssignment,
-      value: z.string().nullable(),
-    })
-    .describe('Copy the complete binding from inspect_instances with part and field.'),
-  next: fieldAssignment.describe(
-    'Use {"kind":"literal","value":"..."} for text or one CSS value, {"kind":"inherit"} for the template value, or {"kind":"remove"} to remove an inline template declaration.',
-  ),
+  binding: opaqueBinding.describe('Binding from inspect_instances(part, field).'),
+  next: fieldAssignment.describe('{"kind":"literal","value":"..."}, {"kind":"inherit"}, or {"kind":"remove"}.'),
 })
-
 export const propertyEdit = z.strictObject({
-  binding: binding.describe('Copy the complete binding from inspect_instances. Retry with the same binding and value.'),
-  next: z
-    .string()
-    .nullable()
-    .describe(
-      'A label or URL (including an empty string), a declared variant or the string "true" or "false". Use null to inherit.',
-    ),
+  binding: opaqueBinding.describe('Binding from inspect_instances(property).'),
+  next: z.string().nullable().describe('New value, or null to inherit.'),
 })
 
 const batchSize = 20
@@ -479,15 +481,15 @@ export function inspectFrameInstances(frame: Frame, raw: unknown) {
 }
 
 const single = z.union([
-  z.strictObject({ instance_id: z.string(), instance_detach: instanceDetach }),
-  z.strictObject({ instance_id: z.string(), override_edit: overrideEdit }),
-  z.strictObject({ instance_id: z.string(), slot_owner_reset: slotOwnerReset }),
-  z.strictObject({ instance_id: z.string(), property_edit: propertyEdit }),
-  z.strictObject({ instance_id: z.string(), slot_edit: slotEdit }),
-  z.strictObject({ instance_id: z.string(), part_edit: partEdit }),
-  z.strictObject({ instance_id: z.string(), part_reset: partReset }),
-  z.strictObject({ instance_id: z.string(), instance_reset: instanceReset }),
-  z.strictObject({ instance_id: z.string(), child_swap: childSwap }),
+  z.strictObject({ instance_id: z.string(), instance_detach: strictInstanceDetach }),
+  z.strictObject({ instance_id: z.string(), override_edit: strictOverrideEdit }),
+  z.strictObject({ instance_id: z.string(), slot_owner_reset: strictSlotOwnerReset }),
+  z.strictObject({ instance_id: z.string(), property_edit: strictPropertyEdit }),
+  z.strictObject({ instance_id: z.string(), slot_edit: strictSlotEdit }),
+  z.strictObject({ instance_id: z.string(), part_edit: strictPartEdit }),
+  z.strictObject({ instance_id: z.string(), part_reset: strictPartReset }),
+  z.strictObject({ instance_id: z.string(), instance_reset: strictInstanceReset }),
+  z.strictObject({ instance_id: z.string(), child_swap: strictChildSwap }),
 ])
 
 function agentEdit(entry: z.infer<typeof single>) {
