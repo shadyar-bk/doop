@@ -88,7 +88,7 @@ export function registerAssetTools(server: McpServer, ctx: ToolContext): void {
     'upload_font',
     {
       title: 'Add a font to the canvas’s library',
-      description: `Upload a font file (ttf/otf/woff/woff2, max 10 MB) to the canvas font library so CSS can use font-family by name. Pass one of: source_url, local_file=true, or data (small base64). Max ${UPLOADS_PER_MIN}/min.`,
+      description: `Upload a font file (ttf/otf/woff/woff2, max 10 MB) to the canvas font library so CSS can use font-family by name. A file for a face the library already has replaces it. Pass one of: source_url, local_file=true, or data (small base64). Max ${UPLOADS_PER_MIN}/min.`,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
         canvas_id: z.string().describe('The canvas whose font library gets the font'),

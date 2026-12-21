@@ -529,7 +529,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'update_instances',
     title: 'Change instances',
     description:
-      'Edit linked component instances in a frame using bindings from get_frame(inspect_instances). Up to 20 guarded edits per call; send override_edit, slot_owner_reset, or instance_detach alone.',
+      'Edit linked component instances in a frame using bindings from get_frame(inspect_instances) (see get_guide("components") for binding shapes). Up to 20 guarded edits per call; send override_edit, slot_owner_reset, or instance_detach alone.',
     readOnly: false,
     shape: {
       frame_id: FRAME_ID,
@@ -591,7 +591,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     name: 'delete_component',
     title: 'Delete a component',
     description:
-      'Delete a component from the catalog (existing instances keep their markup; restore_component brings it back; detach_instances=true permanently detaches them).',
+      'Delete a component from the catalog (existing instances keep their markup; restore_component brings it back; pass detach_instances=true only when the user asks).',
     readOnly: false,
     destructive: true,
     shape: {
@@ -599,7 +599,9 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
       detach_instances: z
         .boolean()
         .optional()
-        .describe('Also turn every instance into plain markup, in the background. Not undone by restore_component'),
+        .describe(
+          'Pass true only when the user asks to turn every instance into plain markup for good; rewrites every frame in the background and cannot be undone by restore_component',
+        ),
     },
     async run({ component, detach_instances }, { canvas, actor }) {
       const ref = String(component)

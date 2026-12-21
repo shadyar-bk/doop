@@ -35,7 +35,10 @@ export const frameScreenshotParameters = z.object({
     .max(MAX_CAPTURE_DELAY_MS)
     .optional()
     .describe(`Wait ms after load (default ${DEFAULT_CAPTURE_DELAY_MS})`),
-  finish_animations: z.boolean().optional().describe('Fast-forward finite animations before capture (default true)'),
+  finish_animations: z
+    .boolean()
+    .optional()
+    .describe('Fast-forward finite animations before capture (default true; false when delay_ms is set)'),
 })
 
 const pageId = (description: string) => z.string().optional().describe(description)

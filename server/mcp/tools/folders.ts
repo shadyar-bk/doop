@@ -165,7 +165,7 @@ export function registerFolderTools(server: McpServer, ctx: ToolContext): void {
     'move_canvas',
     {
       title: 'Move a canvas to a folder or workspace',
-      description: `Move a canvas to a folder (folder_id) or workspace/personal space (workspace_id). Pass one. ${ONLY_WHEN_ASKED}`,
+      description: `Move a canvas to a folder (folder_id) or workspace/personal space (workspace_id). Pass one. Moving to a workspace makes the canvas visible to all its members and may disable public links and gallery listing. ${ONLY_WHEN_ASKED}`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),

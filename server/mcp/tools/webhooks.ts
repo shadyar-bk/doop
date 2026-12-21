@@ -9,7 +9,7 @@ import { ONLY_WHEN_ASKED, type ToolContext } from '../context.ts'
 import { err, text } from '../responses.ts'
 
 const SIGNATURE =
-  'Each POST carries X-Doop-Signature: "sha256=" + hex HMAC-SHA256(secret, X-Doop-Timestamp + "." + raw body). A failed delivery is retried three times, and a hook that keeps failing pauses itself.'
+  'Each POST sends JSON with X-Doop-Event, X-Doop-Delivery, and X-Doop-Signature ("sha256=" + hex HMAC-SHA256(secret, X-Doop-Timestamp + "." + raw body)). A failed delivery is retried three times, and a hook that keeps failing pauses itself.'
 
 const NOT_DURABLE =
   'webhooks follow canvases this account owns, was invited to, or reaches through its workspace; a share link does not keep events flowing, so a hook here would never fire'

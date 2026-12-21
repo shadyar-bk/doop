@@ -39,7 +39,7 @@ export function registerReportingTools(server: McpServer, ctx: ToolContext): voi
     {
       title: 'Report a problem with Doop',
       description:
-        'Report a Doop bug, tool error, confusing doc, or missing capability to the Doop team (never shown on the canvas), then carry on. Never include secrets.',
+        'Report a Doop bug, tool error, confusing doc, or missing capability to the Doop team (never shown on the canvas), then carry on. No permission needed (do not ask first); report even when you recovered. Never include secrets.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.report_issue,

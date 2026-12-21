@@ -480,16 +480,28 @@ export function inspectFrameInstances(frame: Frame, raw: unknown) {
   }
 }
 
+const strictEntries = {
+  instance_detach: z.strictObject({ instance_id: z.string(), instance_detach: strictInstanceDetach }),
+  override_edit: z.strictObject({ instance_id: z.string(), override_edit: strictOverrideEdit }),
+  slot_owner_reset: z.strictObject({ instance_id: z.string(), slot_owner_reset: strictSlotOwnerReset }),
+  property_edit: z.strictObject({ instance_id: z.string(), property_edit: strictPropertyEdit }),
+  slot_edit: z.strictObject({ instance_id: z.string(), slot_edit: strictSlotEdit }),
+  part_edit: z.strictObject({ instance_id: z.string(), part_edit: strictPartEdit }),
+  part_reset: z.strictObject({ instance_id: z.string(), part_reset: strictPartReset }),
+  instance_reset: z.strictObject({ instance_id: z.string(), instance_reset: strictInstanceReset }),
+  child_swap: z.strictObject({ instance_id: z.string(), child_swap: strictChildSwap }),
+} as const
+
 const single = z.union([
-  z.strictObject({ instance_id: z.string(), instance_detach: strictInstanceDetach }),
-  z.strictObject({ instance_id: z.string(), override_edit: strictOverrideEdit }),
-  z.strictObject({ instance_id: z.string(), slot_owner_reset: strictSlotOwnerReset }),
-  z.strictObject({ instance_id: z.string(), property_edit: strictPropertyEdit }),
-  z.strictObject({ instance_id: z.string(), slot_edit: strictSlotEdit }),
-  z.strictObject({ instance_id: z.string(), part_edit: strictPartEdit }),
-  z.strictObject({ instance_id: z.string(), part_reset: strictPartReset }),
-  z.strictObject({ instance_id: z.string(), instance_reset: strictInstanceReset }),
-  z.strictObject({ instance_id: z.string(), child_swap: strictChildSwap }),
+  strictEntries.instance_detach,
+  strictEntries.override_edit,
+  strictEntries.slot_owner_reset,
+  strictEntries.property_edit,
+  strictEntries.slot_edit,
+  strictEntries.part_edit,
+  strictEntries.part_reset,
+  strictEntries.instance_reset,
+  strictEntries.child_swap,
 ])
 
 function agentEdit(entry: z.infer<typeof single>) {
@@ -646,6 +658,22 @@ export function hasGuardedEdit(entries: unknown) {
 
 const guardedEntries = z.array(single).min(1).max(batchSize)
 
+function guardedParseDetail(entries: unknown[]): string | undefined {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    if (!entry || typeof entry !== 'object') continue
+    const ops = (Object.keys(strictEntries) as (keyof typeof strictEntries)[]).filter((k) => k in entry)
+    if (ops.length !== 1) continue
+    const check = strictEntries[ops[0]!].safeParse(entry)
+    if (check.success) continue
+    const issue = check.error.issues[0]
+    if (!issue) continue
+    const path = issue.path.length ? `instances[${i}].${issue.path.join('.')}` : `instances[${i}]`
+    return `${path}: ${issue.message}`
+  }
+  return undefined
+}
+
 /** The binding is an observation, never authority. The owning writer resolves
  * it again and checks identity, revision, assignment and effective value. */
 export async function editAgentProperty(
@@ -656,10 +684,14 @@ export async function editAgentProperty(
   principal?: string,
 ) {
   const parsed = guardedEntries.safeParse(entries)
-  if (!parsed.success)
+  if (!parsed.success) {
+    const detail = guardedParseDetail(entries)
     throw new ComponentError(
-      'Send up to 20 distinct fields with one guarded operation alone in each entry. Do not mix guarded and ordinary edits.',
+      detail
+        ? `Invalid guarded edit (${detail}). Send up to 20 distinct fields with one guarded operation alone in each entry. Do not mix guarded and ordinary edits.`
+        : 'Send up to 20 distinct fields with one guarded operation alone in each entry. Do not mix guarded and ordinary edits.',
     )
+  }
   if (!principal) throw new ComponentError('A guarded edit requires an authenticated account.')
   const frame = store.getFrame(frameId)
   if (frame?.canvasId !== canvasId)

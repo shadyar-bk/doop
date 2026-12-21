@@ -12,7 +12,7 @@ page: [INDEX.md](INDEX.md).
   A literal empty string and inheritance are distinct. Agents call `get_frame` with `inspect_instances`
   to read the current binding and submit the guarded field through `update_instances`, which advertises
   the binding as an opaque object and validates it against the real per-operation shape on arrival
-  (`guardedEntries` in `server/agentPropertyEdits.ts`). Retry an uncertain
+  (`server/agentPropertyEdits.ts`). Retry an uncertain
   result with the same request ID. Resolve a conflict from a fresh inspection. The editor
   retains refused drafts in the current session. The legacy instance route remains available. See
   `tests/components.browser.test.ts` and `tests/support/agentPropertyEdit.ts`.
