@@ -215,7 +215,8 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
     'export_layer',
     {
       title: 'Export one layer of a frame as an image',
-      description: 'Export one element of a frame (by element_id or CSS selector) as a PNG/JPG URL.',
+      description:
+        "Export a layer as PNG or JPG by element_id or CSS selector (first match). The image includes the background within the layer's bounds. Returns public URLs that re-render when the frame changes.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,

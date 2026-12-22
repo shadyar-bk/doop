@@ -2,7 +2,7 @@
 
 This branch is upstream `main` plus open upstream pull requests that are not merged yet. The local Doop server runs from it. It is never the source of a pull request: changes for upstream start from `main` on their own branch.
 
-Base: [`2f34f91c`](https://github.com/doop-design/doop/commit/2f34f91c81dbf63f0a1ba8ce8e4c0ceeb34ac89b) on 22 December 2026.
+Base: [`cfff23ce`](https://github.com/doop-design/doop/commit/cfff23ce04c26ea6aac17547b29fb976825a463a) on 22 December 2026.
 
 ## Carried pull requests
 
@@ -14,7 +14,6 @@ Each one is a merge commit named `Merge upstream PR #N`. Drop a row when upstrea
 | [#988](https://github.com/doop-design/doop/pull/988) | `11d20242` | Inserts template replacement text literally                        |
 | [#986](https://github.com/doop-design/doop/pull/986) | `746873a3` | Explains why a template edit found no exact match                  |
 | [#989](https://github.com/doop-design/doop/pull/989) | `46cc433b` | Tells nested refreshes apart from removed instances                |
-| [#982](https://github.com/doop-design/doop/pull/982) | `682e518d` | Keeps prototype links inside copied frame groups                   |
 | [#997](https://github.com/doop-design/doop/pull/997) | `46e39eaf` | Keeps overlong prompts and warns before sending                    |
 | [#983](https://github.com/doop-design/doop/pull/983) | `74a2e289` | Wakes local agents on queued work and sends results at once        |
 | [#991](https://github.com/doop-design/doop/pull/991) | `102f55bd` | Skips webfont links for system-stack fallbacks                     |

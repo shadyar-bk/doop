@@ -35,7 +35,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - `zod` 4.x - request, tool and config shapes; one copy shared with the MCP SDK ([reference/agents.md](reference/agents.md), Shared tool shapes).
 - `postcss` 8 + `postcss-safe-parser` + `postcss-selector-parser` - read a component's CSS (`shared/componentCss.ts`;
   [reference/components-and-tokens.md](reference/components-and-tokens.md)).
-- `puppeteer-core` 26.1.0 - drives the server-side headless Chromium (frame images, screenshots, exports, website
+- `puppeteer-core` 26.2.0 - drives the server-side headless Chromium (frame images, screenshots, exports, website
   imports), local or remote over CDP (`server/renderBrowser.ts`; [reference/operations.md](reference/operations.md)).
 - `pdf-lib` 1.17.1 - joins the per-frame pages of the vector PDF export (`server/pdfExport.ts`).
 - Ghostscript 10.05+ - CMYK PDF/X export (see [import-export](reference/import-export.md)).

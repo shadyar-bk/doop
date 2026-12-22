@@ -183,7 +183,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
     }
     page.on('request', countInsert)
     try {
-      await page.click('[data-component-card="Pill"] iframe')
+      await page.click('[data-component-card="Pill"]')
       expect(await frameHtml()).not.toContain(' data-doop-instance=')
       await Promise.all([
         page.waitForResponse(

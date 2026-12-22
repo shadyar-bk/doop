@@ -3,7 +3,7 @@
 # a Mac. tests/linux.Dockerfile.dockerignore includes a local add-on when present.
 # Builders without Dockerfile-specific ignore support use the standalone context.
 # the Node CI and production run (.node-version), on the Debian of the production image
-FROM node:26.13.1-trixie
+FROM node:26.15.1-trixie
 
 # Chrome for Testing has no Linux arm64 build, so an Apple Silicon Mac gets
 # Debian's Chromium here; an x64 host gets the Chrome CI pins (.chrome-version).

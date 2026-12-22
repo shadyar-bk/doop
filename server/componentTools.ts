@@ -533,6 +533,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     description:
       'Edit linked component instances in a frame using bindings from get_frame(inspect_instances) (see get_guide("components") for binding shapes). Up to 20 guarded edits per call; send override_edit, slot_owner_reset, or instance_detach alone.',
     readOnly: false,
+    destructive: true,
     shape: {
       frame_id: FRAME_ID,
       instances: z
@@ -766,6 +767,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     description:
       'Publish (or unpublish) this canvas’s components to its workspace library (only when asked). Other canvases pull updates via sync_component.',
     readOnly: false,
+    destructive: true,
     shape: {
       components: z.array(z.string()).optional().describe('Component names or ids; omit for all'),
       unpublish: z.boolean().optional().describe('Stop sharing instead of publishing'),

@@ -18,7 +18,8 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     'generate_image',
     {
       title: 'Generate an image with AI',
-      description: `Generate an AI image and store it as a permanent URL + preview. ${imageGen.IMAGE_PROVIDER_NOTE} Use for bespoke illustrations/renders/hero art stock search cannot supply (takes 20–60s).`,
+      description:
+        'Generate an image from a text prompt and save it as a canvas asset. Returns a permanent URL and a preview. Generation may use quota or incur charges.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         ...TOOL_SHAPES.generate_image,
