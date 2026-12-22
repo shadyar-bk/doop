@@ -765,8 +765,7 @@ function propagationOf(store: ComponentCommandStore, before: ComponentDef, impac
   return moved ? { status: 'deferred' as const, frames } : { status: 'none' as const, frames: 0 }
 }
 
-/** A rewrite of the main: old element keys carried over wherever tag and place line up,
- *  bindings and all, so overrides on instances survive an agent resending the markup. */
+/** Carry over part keys so overrides on instances survive an agent resending the main. */
 function alignedRoot(html: string, def: ComponentDef): Element {
   const root = singleRoot(html)
   alignParts(root, parseTemplateRoot(def.template))
