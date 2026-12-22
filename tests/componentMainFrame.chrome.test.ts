@@ -116,6 +116,19 @@ describe('the frame of a main made from markup', () => {
     )
   })
 
+  it('takes them under the namespace a canvas prefixes its tokens with', async () => {
+    const canvas = store.createCanvas('Canvas', OWNER)
+    const tokens = ['--ui-muted-foreground', '--ui-foreground', '--ui-background'].map((name) => ({
+      ...DARK[0],
+      name,
+    }))
+    await call('create_tokens', { canvas_id: canvas.id, tokens })
+    const frameId = await field(canvas.id)
+    expect(bodyTag(frameId)).toBe(
+      '<body style="margin:0;padding:24px;background:var(--ui-background);color:var(--ui-foreground)">',
+    )
+  })
+
   it('stays unfilled on a canvas that names no background token', async () => {
     const canvas = store.createCanvas('Canvas', OWNER)
     await call('create_tokens', { canvas_id: canvas.id, tokens: [DARK[1], { ...DARK[0], name: '--color-night' }] })
@@ -141,6 +154,40 @@ describe('the tokens a main’s frame takes its page from', () => {
     })
     expect(pageColorTokens([color('--surface'), color('--bg'), color('--color-bg')])).toEqual({
       background: '--color-bg',
+    })
+  })
+
+  it('are found under the one namespace a canvas prefixes its tokens with', () => {
+    expect(pageColorTokens([color('--ui-background'), color('--ui-foreground')])).toEqual({
+      background: '--ui-background',
+      text: '--ui-foreground',
+    })
+    /* a name with more before the role is a part's color, never the page's */
+    const system = ['--ui-muted-foreground', '--ui-primary-foreground', '--ui-foreground', '--ui-background']
+    expect(pageColorTokens([...system, '--ui-card-background'].map(color))).toEqual({
+      background: '--ui-background',
+      text: '--ui-foreground',
+    })
+    /* the text color of the background's namespace comes before a bare one, which still counts */
+    expect(pageColorTokens([color('--foreground'), ...system.map(color)]).text).toBe('--ui-foreground')
+    expect(pageColorTokens([color('--md-surface'), color('--ink')])).toEqual({
+      background: '--md-surface',
+      text: '--ink',
+    })
+    /* and a token named exactly comes before any namespace */
+    expect(pageColorTokens([color('--ui-background'), color('--background')]).background).toBe('--background')
+  })
+
+  it('are not guessed where a word names parts: several namespaces, or more than one segment', () => {
+    expect(pageColorTokens([color('--card-background'), color('--panel-background')])).toEqual({})
+    /* nor is a weaker word tried once the more telling one was no help */
+    expect(pageColorTokens([color('--card-background'), color('--panel-background'), color('--card-surface')])).toEqual(
+      {},
+    )
+    expect(pageColorTokens([color('--ui-card-background'), color('--ui-muted-foreground')])).toEqual({})
+    /* a text color is taken from the background's namespace or by its exact name, no other */
+    expect(pageColorTokens([color('--ui-background'), color('--brand-text')])).toEqual({
+      background: '--ui-background',
     })
   })
 

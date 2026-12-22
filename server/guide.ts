@@ -302,8 +302,9 @@ needs a reusable piece the system lacks, add it, then use it.
 - A main should look like an instance with default props. Its root wears the default of every
   enum prop (data-tone="solid"), so a rule for the default variant styles it too. The frame a
   main made from markup gets starts with the reset and takes the canvas's background and text
-  color tokens (--color-ground and --color-ink, --background and --foreground, and the like);
-  a canvas with no background token leaves it unfilled. An older main's frame may have neither:
+  color tokens (--color-ground and --color-ink, --background and --foreground, or under one
+  namespace of the canvas's own, --ui-background and --ui-foreground); a canvas with no such
+  background token leaves it unfilled. An older main's frame may have neither:
   when a main looks unlike its instances, add the reset and a background to its frame with
   edit_frame_html.
 - A component inside a component: write <doop-use> in the template and give it fixed props. One

@@ -205,7 +205,13 @@ page: [INDEX.md](INDEX.md).
   component's CSS (`MANAGED_STYLE_ATTRS`), and its body takes the canvas's page colors as token
   references (`pageColorTokens` in `shared/designTokens.ts`): the first color token named
   `background`, `bg`, `ground`, `page`, `canvas`, `paper` or `surface`, under `--color-` or bare,
-  and with it the first named `foreground`, `fg`, `ink` or `text`. A canvas that names no such
+  and with it the first named `foreground`, `fg`, `ink` or `text`. A canvas with neither form may
+  prefix its tokens with a namespace of its own, so `--<namespace>-<role>` is looked for next, the
+  namespace one segment (`--ui-background`, `--md-surface`; `--ui-card-background` is a part's
+  color): the most telling role any such token uses decides, and it is taken only when one token
+  uses it, so `--card-background` beside `--panel-background` picks neither and no weaker role is
+  tried. The text color then comes from that namespace first (`--ui-foreground`, never
+  `--ui-muted-foreground`), then by its exact name. A canvas that names no such
   background gives none: the body stays `transparent` and shows the white a design without a
   background sits on, since a guessed fill could be as wrong as none. That document is stored
   as written, so the frame of a main made before it had the reset and the colors is left as it
