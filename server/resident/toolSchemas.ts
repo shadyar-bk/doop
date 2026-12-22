@@ -81,7 +81,11 @@ const SHARED_PARAMETERS = {
       fit_to_content: FIT_ON.create,
     },
   }),
-  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame),
+  /* a run inspects one frame, the one it edits; checking many in a call is MCP's (tests/agentToolParity.test.ts) */
+  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame, {
+    omit: ['problems_only', 'frame_ids', 'page_id', 'after'],
+    required: ['frame_id'],
+  }),
   edit_frame_html: residentParameters(TOOL_SHAPES.edit_frame_html),
   set_frame_html: residentParameters(TOOL_SHAPES.set_frame_html, {
     describe: { html: DOCUMENT_HINT },
@@ -154,6 +158,7 @@ const SHARED_PARAMETERS = {
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
   list_frame_versions: residentParameters(TOOL_SHAPES.list_frame_versions),
   restore_frame_version: residentParameters(TOOL_SHAPES.restore_frame_version),
+  search_frames: residentParameters(TOOL_SHAPES.search_frames),
 } satisfies Record<SharedToolName, z.ZodObject>
 
 /* screenshot_component is the Doop Agent's preview of get_component_preview, which has no shared shape */
@@ -224,6 +229,12 @@ const TOOLS: Anthropic.Tool[] = [
       },
       required: ['frame_id'],
     },
+  },
+  {
+    name: 'search_frames',
+    description:
+      "Find a text or a regular expression in the HTML of this canvas's frames without reading each one. Returns the frames that hold it, with each match and the text around it: use it to find where a raw color, a pixel size or a piece of copy is left. It searches each frame's own HTML as get_frame_html reads it; a component's markup and the token values are not in it.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_frames),
   },
   {
     name: 'edit_frame_html',
