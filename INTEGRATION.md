@@ -2,7 +2,7 @@
 
 This branch is upstream `main` plus open upstream pull requests that are not merged yet. The local Doop server runs from it. It is never the source of a pull request: changes for upstream start from `main` on their own branch.
 
-Base: [`cfff23ce`](https://github.com/doop-design/doop/commit/cfff23ce04c26ea6aac17547b29fb976825a463a) on 22 December 2026.
+Base: [`44ff49cc`](https://github.com/doop-design/doop/commit/44ff49cc9133d91f7e11ec8d4f6b35cf54f7d316) on 22 December 2026.
 
 ## Carried pull requests
 

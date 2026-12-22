@@ -19,6 +19,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - Express 5.3 - HTTP server framework in `server/`: a rejected async handler reaches the error handlers, and route
   paths use path-to-regexp 8 syntax (a named wildcard, `/{*splat}`; no `?`, `(` or regex in a path string).
 - React 19.3.1 - UI framework in `src/`, a Vite SPA with its entry at `index.html`.
+- `@fontsource-variable/inter` 5.3.2 - self-hosted UI font, with the package's Unicode ranges copied into `src/fonts.css`.
 - react-colorful 5.9 - the shared color spectrum in `src/components/ui/property-field.tsx`.
 - Zustand 5.1 - client-side state management.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.24.1 - accessible UI primitives
