@@ -340,10 +340,11 @@ export interface FrameInspection {
 export interface InspectionProblem {
   /** off-frame: past the frame's edge, where the canvas cuts it off; clipped: content cut
    *  off by its own box (overflow hidden, an ellipsis); overlap: two pieces of text or
-   *  controls on top of each other */
-  type: 'off-frame' | 'clipped' | 'overlap'
+   *  controls on top of each other; overflow: a child that sticks out of the box that holds
+   *  it, inside the frame */
+  type: 'off-frame' | 'clipped' | 'overlap' | 'overflow'
   selector: string
-  /** the other element of an overlap */
+  /** the other element of an overlap, or the box an overflow sticks out of */
   other?: string
   text?: string
   rect: { x: number; y: number; width: number; height: number }
@@ -525,16 +526,9 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
         /* Layout faults. Text and controls are what a reader notices, so overlaps are
          checked between them only: an element with text of its own, an image or a
          control, never one inside the other. */
-        const problems: Array<{
-          type: 'off-frame' | 'clipped' | 'overlap'
-          selector: string
-          other?: string
-          text?: string
-          rect: { x: number; y: number; width: number; height: number }
-          detail: string
-        }> = []
+        const problems: InspectionProblem[] = []
         let problemCount = 0
-        const report = (problem: (typeof problems)[number]) => {
+        const report = (problem: InspectionProblem) => {
           problemCount++
           if (problems.length < maxProblems) problems.push(problem)
         }
@@ -625,6 +619,133 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
                 ? 'text cut off with an ellipsis'
                 : 'text cut off by the box (overflow)',
           })
+        }
+        /* A child that sticks out of a box with an edge of its own (a border, a background, a
+           shadow) while it stays in the frame: `width:100%` with padding and no border-box, a
+           long word in a fixed column. Measured against the content box of the nearest such
+           box, which nothing in between cuts off. What is placed on purpose is left alone:
+           positioned, transformed, pulled out with a negative margin, or out on both sides
+           of an axis (centred over its box, as a slider's knob is). */
+        const painted = (color: string) =>
+          !!color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(color)
+        const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
+        const edged = (style: CSSStyleDeclaration) =>
+          painted(style.backgroundColor) ||
+          style.backgroundImage !== 'none' ||
+          style.boxShadow !== 'none' ||
+          SIDES.some((side) => parseFloat(style[`border${side}Width`]) > 0 && painted(style[`border${side}Color`]))
+        const placed = (style: CSSStyleDeclaration) =>
+          ['absolute', 'fixed', 'sticky'].includes(style.position) ||
+          (style.position === 'relative' && [style.top, style.left].some((offset) => !!parseFloat(offset))) ||
+          !['none', 'matrix(1, 0, 0, 1, 0, 0)'].includes(style.transform) ||
+          [style.translate, style.rotate, style.scale].some((value) => value !== 'none') ||
+          SIDES.some((side) => parseFloat(style[`margin${side}`]) < 0)
+        const shown = new Set<Element>(all)
+        const holders = new Map<Element, HTMLElement | null>()
+        /* the edged box that holds what is inside `node`: `node` itself or the nearest one above it */
+        const holderFrom = (node: Element | null): HTMLElement | null => {
+          if (!node || node === document.body || node === document.documentElement) return null
+          const known = holders.get(node)
+          if (known !== undefined) return known
+          const style = getComputedStyle(node)
+          let holder: HTMLElement | null = null
+          /* a box that cuts or scrolls its content holds nothing that sticks out */
+          if (style.overflowX === 'visible' && style.overflowY === 'visible') {
+            if (edged(style)) holder = style.display !== 'inline' && shown.has(node) ? (node as HTMLElement) : null
+            else if (!placed(style)) holder = holderFrom(node.parentElement)
+          }
+          holders.set(node, holder)
+          return holder
+        }
+        /* the ink of an element's own text: its line boxes, which its box may be wider or narrower than */
+        const textInk = (el: Element): DOMRect | undefined => {
+          const range = document.createRange()
+          const lines = Array.from(el.childNodes)
+            .filter((node) => node.nodeType === Node.TEXT_NODE && !!node.textContent?.trim())
+            .flatMap((node) => {
+              range.selectNodeContents(node)
+              return Array.from(range.getClientRects())
+            })
+            .filter((line) => line.width > 0 && line.height > 0)
+          if (!lines.length) return undefined
+          const left = Math.min(...lines.map((line) => line.left))
+          const top = Math.min(...lines.map((line) => line.top))
+          return new DOMRect(
+            left,
+            top,
+            Math.max(...lines.map((line) => line.right)) - left,
+            Math.max(...lines.map((line) => line.bottom)) - top,
+          )
+        }
+        const stuckOut = new Set<Element>()
+        /* `slack` is what the ink may pass the top and bottom by: an inline box is as tall as
+           its font, whatever the line height, so only a line or more of it counts */
+        const checkOverflow = (el: Element, ink: DOMRect, holder: HTMLElement | null, slack: number) => {
+          if (!holder) return
+          /* one line for a subtree: what an overflowing wrapper holds sticks out with it */
+          for (let node: Element | null = el; node && node !== holder; node = node.parentElement)
+            if (stuckOut.has(node)) return
+          const style = getComputedStyle(holder)
+          const box = holder.getBoundingClientRect()
+          const inset = (side: (typeof SIDES)[number]) =>
+            parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`])
+          const past = {
+            left: box.left + inset('Left') - ink.left,
+            right: ink.right - (box.right - inset('Right')),
+            top: box.top + inset('Top') - ink.top,
+            bottom: ink.bottom - (box.bottom - inset('Bottom')),
+          }
+          /* past the frame's edge is `off-frame`, whose fix is the frame's */
+          const inFrame = {
+            left: ink.left + scrollX >= -1,
+            right: ink.right + scrollX <= frameWidth + 1,
+            top: ink.top + scrollY >= -1,
+            bottom: ink.bottom + scrollY <= frameHeight + 1,
+          }
+          const sides = (
+            [
+              ['left', 'right', 2],
+              ['right', 'left', 2],
+              ['top', 'bottom', slack],
+              ['bottom', 'top', slack],
+            ] as const
+          )
+            .filter(([side, opposite, most]) => past[side] > most && past[opposite] <= most && inFrame[side])
+            .map(([side]) => `${Math.round(past[side])}px past the ${side} edge`)
+          if (!sides.length) return
+          stuckOut.add(el)
+          report({
+            type: 'overflow',
+            selector: selectorFor(el),
+            ...(holder === el ? {} : { other: selectorFor(holder) }),
+            text: el instanceof HTMLElement ? cleanText(el.innerText, 80) : undefined,
+            rect: boxOf(ink),
+            detail:
+              holder === el
+                ? `its text runs ${sides.join(', ')} of its own content box`
+                : `${sides.join(', ')} of the content box of the ${holder.tagName.toLowerCase()} that holds it`,
+          })
+        }
+        const boxTags = new Set(['img', 'video', 'canvas', 'iframe', 'button', 'input', 'textarea', 'select'])
+        for (const el of all) {
+          const style = getComputedStyle(el)
+          const replaced = boxTags.has(el.tagName.toLowerCase())
+          if ((replaced || edged(style)) && !placed(style))
+            checkOverflow(
+              el,
+              el.getBoundingClientRect(),
+              holderFrom(el.parentElement),
+              style.display === 'inline' && !replaced ? Infinity : 2,
+            )
+          const ink = ownText(el) && textInk(el)
+          if (ink) checkOverflow(el, ink, holderFrom(el), parseFloat(style.fontSize) / 2)
+        }
+        /* an inline icon is no HTMLElement, so it is not in `all` */
+        for (const icon of Array.from(document.body.querySelectorAll('svg'))) {
+          const style = getComputedStyle(icon)
+          const ink = icon.getBoundingClientRect()
+          if (ink.width <= 1 || ink.height <= 1 || style.visibility === 'hidden' || placed(style)) continue
+          if (!icon.parentElement?.closest('svg')) checkOverflow(icon, ink, holderFrom(icon.parentElement), 2)
         }
         /* each line box of wrapped inline text, not the box around all its lines, which
            covers whatever sits beside the first and last line */

@@ -264,6 +264,23 @@ page: [INDEX.md](INDEX.md).
   render sizes its viewport through `frameViewport` / `designPx`. Tests: `frameFit.chrome.test.ts`, the
   fit cases in `residentPageTools.chrome.test.ts` (`tests/measureGate.ts` holds a measure so a test can
   change the frame mid-fit without a timer).
+- Frame inspection (`inspectFrame` in `server/screenshot.ts`; `inspect_frame` over MCP and for the Doop Agent):
+  renders the frame and reads it in the page: the design in use, an outline of its key elements (or the elements
+  `selectors` find) and `problems`, at most 30 of them with the full count in `problemCount`. They are candidates to
+  check against the screenshot, of four kinds: `off-frame` (text, media or a control past the frame's left or right
+  edge, a line each, and one line for all that runs below its bottom), `clipped` (text cut off by a box that hides
+  its overflow), `overlap` (two pieces of text or controls on top of each other) and `overflow` (a child that sticks
+  out of the box that holds it while it stays in the frame: `width:100%` with padding and no `border-box`, a long
+  word in a fixed column, lines past a fixed height). An `overflow` is measured against the content box of the
+  nearest ancestor with an edge of its own (a background, a border or a shadow), named in `other`: a box with an
+  edge, an image, a control or an inline `svg` by its box, text by its line boxes, also against its own element when
+  that has the edge. More than 2px counts; above and below, text counts only past half its font size and an inline
+  box not at all, since an inline box is as tall as its font whatever the line height. Left alone: what is
+  positioned (absolute, fixed, sticky, or relative with an offset), transformed or pulled out by a negative margin,
+  itself or anything between it and that box; what a clipping or scrolling box holds; a side that is past the
+  frame's edge, which is `off-frame`; an element out on both sides of an axis (centred over its box, as a slider's
+  knob is); and what a wrapper already reported holds. Tests: `inspectFrame.chrome.test.ts`,
+  `inspectFrameOverflow.chrome.test.ts`.
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
   One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
   exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
