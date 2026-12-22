@@ -193,6 +193,34 @@ export function sortTokens(tokens: readonly DesignToken[]): DesignToken[] {
   )
 }
 
+/* What a canvas calls the color behind a page and the color of text on it, most telling name
+   first; each is looked for under the `--color-` namespace and bare (`--color-ground`, `--background`). */
+const PAGE_BACKGROUND_ROLES = ['background', 'bg', 'ground', 'page', 'canvas', 'paper', 'surface']
+const PAGE_TEXT_ROLES = ['foreground', 'fg', 'ink', 'text']
+
+function colorTokenFor(tokens: readonly DesignToken[], roles: readonly string[]): string | undefined {
+  const colors = new Map<string, string>()
+  for (const token of tokens) if (token.type === 'color') colors.set(token.name.toLowerCase(), token.name)
+  for (const role of roles) {
+    const name = colors.get(`--color-${role}`) ?? colors.get(`--${role}`)
+    if (name) return name
+  }
+  return undefined
+}
+
+/**
+ * The tokens a document with no design of its own takes its page from (a component main's
+ * frame): the canvas's background color, and the text color that goes with it. Found by name
+ * alone, so a canvas that names its background some other way has none, and the text color
+ * is never given without a background to sit on.
+ */
+export function pageColorTokens(tokens: readonly DesignToken[]): { background?: string; text?: string } {
+  const background = colorTokenFor(tokens, PAGE_BACKGROUND_ROLES)
+  if (!background) return {}
+  const text = colorTokenFor(tokens, PAGE_TEXT_ROLES)
+  return text ? { background, text } : { background }
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

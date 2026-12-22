@@ -58,7 +58,8 @@ page: [INDEX.md](INDEX.md).
   as writes always placed them) and `stripSharedBlocks` / `sourceOf` take them out, both string
   level, idempotent, and the same for a frame stored before this with stale blocks in it, so
   nothing is backfilled: such a frame goes lean on its own next write. Font faces, the hosted-font
-  link, `data-doop-detached-css` and a hollow component's stylesheet stay in the frame. Writes
+  link, `data-doop-detached-css`, the reset of a main's own frame (`data-doop-main-reset`) and a hollow
+  component's stylesheet stay in the frame. Writes
   prepare the composed document as before (the font scan reads it) and store `storedHtml` of it.
   A token value change (`restyleTokenFrames`) and a revision of a component's rules alone
   (`propagateIntoFrame`; an instance's `data-doop-rev` is its component's `renderRev`, which such

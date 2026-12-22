@@ -56,6 +56,7 @@ import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } 
 import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWriteStore } from './framePipeline.ts'
 import type { Frame } from './types.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { pageColorTokens, type DesignToken } from './designTokens.ts'
 
 /**
  * The component commands of the canvas write entry (server/canvasWrites.ts: `create-component`,
@@ -123,6 +124,8 @@ export interface ComponentCommandStore extends FrameWriteStore {
   readonly agent?: boolean
   /** a frame of this canvas (its fields), or undefined when the canvas has no such frame */
   frame(frameId: string): FrameFields | undefined
+  /** the canvas's design tokens, as they stand now */
+  tokens(): readonly DesignToken[]
   /** a frame's HTML as memory holds it (instances written out, a reference that cannot be
    *  rendered a placeholder) */
   readHtml(frameId: string): string | undefined
@@ -499,16 +502,29 @@ function locate(html: string, element: string) {
 /** The room a main's frame leaves around the component on every side. */
 const MAIN_PADDING = 24
 
-function mainFrameDoc(def: ComponentDef, root: string, rawCss: string): string {
+/** What every frame is asked to start with (“Always reset” in server/guide.ts), so what a
+ *  component's CSS takes for granted where it is used holds in its main's frame too. */
+const MAIN_RESET = '* { margin: 0; box-sizing: border-box; }'
+
+/**
+ * The document of a main's own frame: a frame like the ones its instances sit in, so the main
+ * looks like an instance with default props. It starts with the reset, kept apart from the
+ * component's CSS, and takes the canvas's page colors from its tokens (`pageColorTokens`).
+ * A canvas with no background token gives it none: the frame stays unfilled, as it was.
+ */
+function mainFrameDoc(def: ComponentDef, root: string, rawCss: string, tokens: readonly DesignToken[]): string {
+  const { background, text } = pageColorTokens(tokens)
+  const page = `background:${background ? `var(${background})` : 'transparent'}${text ? `;color:var(${text})` : ''}`
   return `<!doctype html>
 <html>
 <head>
 ${def.head.join('\n')}
+<style ${DOOP_ATTR.mainReset}>${MAIN_RESET}</style>
 <style ${DOOP_ATTR.componentSource}="${def.id}">
 ${rawCss}
 </style>
 </head>
-<body style="margin:0;padding:${MAIN_PADDING}px;background:transparent">
+<body style="margin:0;padding:${MAIN_PADDING}px;${page}">
 ${tableScaffold(root)(root)}
 </body>
 </html>`
@@ -692,7 +708,7 @@ export function writeNewMain(
       html: '',
     })
     if (!frame) fail('canvas not found')
-    return store.writeFrame(frame.id, { html: mainFrameDoc(def, root, rawCss) }) ?? frame
+    return store.writeFrame(frame.id, { html: mainFrameDoc(def, root, rawCss, store.tokens()) }) ?? frame
   })
 }
 

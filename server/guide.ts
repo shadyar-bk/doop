@@ -299,6 +299,13 @@ needs a reusable piece the system lacks, add it, then use it.
   with <doop-use> in a frame, or insert_instance. Its result lists the props it inferred; name
   your own with data-doop-prop. create_components does the same for up to 12 at once, in order,
   so a later one can nest an earlier one; an entry that is refused does not stop the others.
+- A main should look like an instance with default props. Its root wears the default of every
+  enum prop (data-tone="solid"), so a rule for the default variant styles it too. The frame a
+  main made from markup gets starts with the reset and takes the canvas's background and text
+  color tokens (--color-ground and --color-ink, --background and --foreground, and the like);
+  a canvas with no background token leaves it unfilled. An older main's frame may have neither:
+  when a main looks unlike its instances, add the reset and a background to its frame with
+  edit_frame_html.
 - A component inside a component: write <doop-use> in the template and give it fixed props. One
   component cannot pass its props on to another (data-doop-prop on a <doop-use> is dropped, with
   a COMPONENT note); where each instance should choose, make that spot a data-doop-slot. Its CSS
