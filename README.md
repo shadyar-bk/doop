@@ -260,9 +260,9 @@ based on sibling positions can change when the HTML is restructured.
 
 ## Approve screens for development
 
-Choose the **Review** checklist tab in either side panel. Its badge counts every
+Choose **Review** beside **Comments** in the right panel. Its badge counts every
 frame in review across the canvas, including designs that changed after sign-off.
-Use the checklist shortcut when a panel is closed. On a phone, look at the top right.
+When the panel is closed, use the checklist icon on the right. On a phone, look at the top right.
 
 Filter by category, by a workspace status or by **Changed since approval**. Each
 option shows its count. Choose a frame to jump to it, or check one or more frames

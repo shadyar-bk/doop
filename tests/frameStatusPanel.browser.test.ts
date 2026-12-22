@@ -155,29 +155,25 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
     expect(await labels()).toEqual([])
   })
 
-  it('keeps the two lists independent and updates both badges for a viewer', async () => {
+  it('keeps Layers visible and updates the right shortcut while a viewer has Review closed', async () => {
     await openCanvasPage(page, frames, '', { pages, frameStatuses: statuses, role: 'view' })
-    const left = '[data-layers-tabs] [aria-label="Frame statuses · Review 2"]'
-    const right = '[aria-label="Agents panel"] [aria-label="Frame statuses · Review 2"]'
-    await page.click(left)
+    const review = '[aria-label="Frame statuses · Review 2"]'
+    expect(await page.$$('[role="tab"]' + review)).toHaveLength(1)
+    await page.click('[aria-label="Agents panel"] ' + review)
     await page.waitForSelector(filter)
-    await choose(filter, 'Draft1')
-    expect(await labels()).toEqual(['ReceiptCheckoutDraft'])
-    await page.click(right)
-    await page.waitForSelector('[role="tabpanel"] ' + filter)
-    expect(await labels()).toHaveLength(3)
     expect(await page.$(boxes)).toBeNull()
-    await page.evaluate((approval) => window.canvasPageHarness.patchFrame('pay', { approval, updatedAt: 1 }), approved)
-    await expect
-      .poll(() => page.$$eval('[role="tab"][aria-label="Frame statuses · Review 1"]', (tabs) => tabs.length))
-      .toBe(2)
-    expect(await labels()).toHaveLength(2)
+    expect(await page.$('[data-slot="pages-panel"]')).toBeTruthy()
+    expect(await page.$('[role="tree"] [data-status="copy"]')).toBeTruthy()
     await page.focus(filter)
     await page.keyboard.press('Escape')
-    await page.waitForSelector('[data-layers-shortcut="review"]:focus')
+    await page.waitForSelector('[data-review-shortcut]:focus')
+    await page.evaluate((approval) => window.canvasPageHarness.patchFrame('pay', { approval, updatedAt: 1 }), approved)
+    await page.waitForSelector('[data-review-shortcut][aria-label="Frame statuses · Review 1"]:focus')
     await page.keyboard.press('Enter')
-    await page.waitForSelector('[data-layers-tabs] [aria-selected="true"]:focus')
-    expect(await page.$$(panel)).toHaveLength(2)
+    await page.waitForSelector(filter + ':focus')
+    expect(await labels()).toEqual([expect.stringContaining('Cart')])
+    await choose(filter, 'Draft1')
+    expect(await labels()).toEqual(['ReceiptCheckoutDraft'])
   })
 
   it('dismisses the narrow Review sheet when a result is opened', async () => {

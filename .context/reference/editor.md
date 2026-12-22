@@ -71,10 +71,10 @@ page: [INDEX.md](INDEX.md).
   each frame under its page in reading order, the match marked. A page row opens the page; a frame row selects it
   and flies to it, switching page; ↩ takes the first result; Esc or ✕ goes back to the lists. The layer search at
   the bottom of the tree still searches inside the open page's frames. Tests: `pageFind.fast.test.ts`.
-- Frame statuses in both side panels (`FrameStatusPanel.tsx`). The Review tabs and rail shortcuts count the
-  review category, including reopened approvals once. Each list has its own filter and checked revisions.
-  `frameStatusFilter.ts` counts every status and category
-  from room metadata, even on unloaded pages, and orders matches by page then reading order. The panel renders
+- Frame statuses in the right panel (`FrameStatusPanel.tsx`). The Review tab beside Comments and its rail
+  shortcut count the review category, including reopened approvals once. Pages and Layers stay visible on the left.
+  `frameStatusFilter.ts` counts every status and category from room metadata, even on unloaded pages,
+  and orders matches by page then reading order. The panel renders
   40 at a time. A result uses the same `openFrame` as Find and closes the phone sheet. Checks are independent of
   canvas selection and drop on revision or filter changes. Only `canApproveOpenCanvas` gets the checklist, which
   calls `setFramesStatus`. Tests in `frameStatusFilter.fast.test.ts` and `frameStatusPanel.browser.test.ts`.
@@ -200,7 +200,7 @@ page: [INDEX.md](INDEX.md).
   the Comment tool and for a thread that is open. Tests: `viewOptions.test.ts`, `zoomMenu.test.tsx`.
 - Canvas panel layout (Settings → Appearance → Canvas panels, `src/lib/panelLayout.ts`, per
   browser under `doop:panel-layout`): `floating` (the default) keeps the islands over a
-  full-window stage. On desktop the Layers, Components, Tokens and Review shortcuts sit above the
+  full-window stage. On desktop the Layers, Components and Tokens shortcuts sit above the
   drawing tools in one column. Opening a panel moves the shortcuts into its header and the
   tools to its right. The collapse button or Escape in the header restores the two islands
   (`canvasToolRail.browser.test.ts`). Getting started aligns under the tools when it fits.

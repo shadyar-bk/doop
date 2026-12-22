@@ -16,7 +16,6 @@ import { canEditOpenCanvas, pickedSelectors, useStore, type State } from '../lib
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
-import { FrameStatusPanel, ReviewShortcut, ReviewTab } from './FrameStatusPanel'
 import { PageFind } from './PageFind'
 import { getIdentity } from '../lib/identity'
 import { renameComponent } from '../lib/components'
@@ -244,7 +243,7 @@ export function LayersPanel({
 }) {
   /* a row's pointerleave never fires if the panel goes away under it */
   useEffect(() => () => useStore.getState().setHoveredLayer(null), [])
-  /* The collapsed rail can open straight onto any tab. */
+  /* The collapsed rail can open straight onto any of the three tabs. */
   const tab = useStore((s) => s.layersTab)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
@@ -806,7 +805,6 @@ export function LayersPanel({
             <PanelIconTab value="tokens" icon={<BracesIcon />} title={t('panels.layersTabTokens')}>
               {t('panels.layersTabTokens')}
             </PanelIconTab>
-            <ReviewTab />
           </PanelTabs>
           {surface === 'inline' ? (
             <PanelClose label={t('common.close')} onClick={onClose} />
@@ -830,14 +828,6 @@ export function LayersPanel({
         <PanelBody className="flex flex-col pb-2">
           <TokensSection />
         </PanelBody>
-      )}
-      {tab === 'review' && canvasId && (
-        <FrameStatusPanel
-          key={canvasId}
-          canvasId={canvasId}
-          onClose={onClose ?? (() => collapsePanel(true))}
-          onNavigate={onClose}
-        />
       )}
       {tab === 'layers' && finding && canvasId && (
         <PageFind key={canvasId} canvasId={canvasId} onClose={() => setFinding(false)} />
@@ -988,7 +978,6 @@ export function LayersRailToggle({ docked = false }: { docked?: boolean }) {
       >
         <BracesIcon />
       </ToolbarControl>
-      <ReviewShortcut data-layers-shortcut="review" side="right" onClick={(e) => openTab('review', e)} />
     </Toolbar>
   )
 }

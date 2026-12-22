@@ -102,7 +102,7 @@ export function ActivityPanel({
     >
       <PanelTabsRoot value={tab} onValueChange={(next) => setTab(next as typeof tab)}>
         <PanelHeader className="pl-2">
-          <PanelTabs aria-label={t('panels.activityPanelAria')}>
+          <PanelTabs className="*:min-w-0 *:shrink *:px-1.5" aria-label={t('panels.activityPanelAria')}>
             {canEdit && (
               <PanelIconTab value="tasks" icon={<SparkIcon />} title={t('panels.activityAgents')}>
                 {t('panels.activityAgents')}

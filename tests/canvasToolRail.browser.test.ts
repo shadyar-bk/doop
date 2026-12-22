@@ -36,7 +36,7 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     expect(upper.left).toBe(lower.left)
     expect(upper.width).toBe(lower.width)
     expect(lower.top - upper.bottom).toBe(layout === 'floating' ? 10 : 0)
-    expect(await page.$$(shortcuts + ' button')).toHaveLength(4)
+    expect(await page.$$(shortcuts + ' button')).toHaveLength(3)
     if (layout === 'docked')
       expect((await box('aside[aria-label="Getting started"]')).left).toBeGreaterThan(lower.right)
 

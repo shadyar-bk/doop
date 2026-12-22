@@ -37,8 +37,8 @@ const NO_FRAMES: Frame[] = []
 const PAGE_SIZE = 40
 const REVIEW = 'category:review'
 
-/* Both rails read the same immutable frame list. Count once per change,
-   and only re-render the badges when the total changes. */
+/* Count once per immutable frame list. A pan should not scan every frame,
+   and a drag that leaves the total unchanged should not redraw the badge. */
 const reviewCounts = new WeakMap<Frame[], number>()
 
 function useReviewCount() {
