@@ -14,14 +14,20 @@ const SIGNATURE =
 const NOT_DURABLE =
   'webhooks follow canvases this account owns, was invited to, or reaches through its workspace; a share link does not keep events flowing, so a hook here would never fire'
 
+/* never blank: the name is what tells the owner an agent, not they, added the hook */
+const agentName = z.string().trim().min(1).max(80).describe('Your display name')
+
+const webhookFields = {
+  url: z.string().trim().min(1).max(2000).describe('The https:// endpoint to POST events to'),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).describe('The events to send; pick only what the receiver needs'),
+}
+
 /** MCP `create_webhook`, `list_webhooks`, `test_webhook` and `delete_webhook`:
  *  outbound webhooks an agent sets up for the person it works for, scoped to
  *  one canvas (server/webhooks.ts has the rules). Account-wide hooks, turning
  *  a hook off and rotating its secret stay in Settings → Webhooks. */
 export function registerWebhookTools(server: McpServer, ctx: ToolContext): void {
   const { ownerId, canvasFor, noCanvas, arrive } = ctx
-  /* never blank: the name is what tells the owner an agent, not they, added the hook */
-  const agentName = z.string().trim().min(1).max(80).describe('Your display name')
 
   /** The canvas a hook may be scoped to: one the account edits and keeps. */
   const hookCanvas = async (canvasId: string): Promise<{ canvas: Canvas; userId: string } | ReturnType<typeof err>> => {
@@ -43,11 +49,7 @@ export function registerWebhookTools(server: McpServer, ctx: ToolContext): void 
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       inputSchema: {
         canvas_id: z.string(),
-        url: z.string().trim().min(1).max(2000).describe('The https:// endpoint to POST events to'),
-        events: z
-          .array(z.enum(WEBHOOK_EVENTS))
-          .min(1)
-          .describe('The events to send; pick only what the receiver needs'),
+        ...webhookFields,
         agent_name: agentName,
       },
     },

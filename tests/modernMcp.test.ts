@@ -7,7 +7,7 @@ import { FRAME_PREVIEW_URI } from '../server/chatgptApp.ts'
 const version = '2026-07-28'
 
 async function invoke(method: string, params: Record<string, unknown> = {}) {
-  const handler = modernMcpHandler('Tester', 'test-id', 'ChatGPT')
+  const handler = await modernMcpHandler('Tester', 'test-id', 'ChatGPT')
   try {
     const request = new Request('https://fixture.invalid/mcp', {
       method: 'POST',
@@ -79,4 +79,13 @@ it('keeps registration order, preview metadata and schema fields across dialects
     await client.close()
     await server.close()
   }
+})
+
+it('validates reused tool schemas before calling the handler', async () => {
+  const result = await invoke('tools/call', {
+    name: 'take_repo_cards',
+    arguments: { canvas_id: 'unreachable', agent_name: 'Tester', limit: 13 },
+  })
+  expect(result.isError).toBe(true)
+  expect(result.content[0].text).toContain('limit')
 })

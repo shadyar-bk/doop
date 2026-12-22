@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { ListToolsRequestSchema, type ListToolsResult } from '@modelcontextprotocol/sdk/types.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { ListToolsRequestSchema, type JSONRPCMessage, type ListToolsResult } from '@modelcontextprotocol/sdk/types.js'
 import { embedsPreview } from '../chatgptApp.ts'
 import { hasStaticMcpTools } from '../extensions.ts'
 import { signalsEnabled } from '../glassray.ts'
@@ -25,29 +25,23 @@ function freeze(value: unknown) {
   Object.freeze(value)
 }
 
-// Generate through the SDK's public transport, with no caller identity or
-// credentials. Only the JSON result survives, never the connected server.
-async function generate(build: Builder, version: string, preview: boolean) {
+// Ask the SDK for its definitions without a second HTTP exchange. The outer
+// transport still validates the caller's revision and owns the response ID.
+async function generate(build: Builder, preview: boolean) {
   const server = build(undefined, undefined, preview ? 'ChatGPT' : undefined)
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true,
-  })
+  const [client, transport] = InMemoryTransport.createLinkedPair()
   try {
     await server.connect(transport)
-    const request = new Request('http://localhost/mcp', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        'MCP-Protocol-Version': version,
-      },
+    await client.start()
+    const message = await new Promise<JSONRPCMessage>((resolve, reject) => {
+      client.onmessage = resolve
+      client.onerror = reject
+      client.onclose = () => reject(new Error('MCP tool list closed before reply'))
+      client.send({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }).catch(reject)
     })
-    const reply = await transport.handleRequest(request, {
-      parsedBody: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
-    })
-    const { result } = (await reply.json()) as { result?: ListToolsResult }
-    if (!reply.ok || !Array.isArray(result?.tools)) throw new Error('Could not build MCP tool list')
+    if (!('result' in message) || !Array.isArray(message.result.tools)) throw new Error('Could not build MCP tool list')
+    // Detach schema metadata from live registrations before freezing the JSON.
+    const result: ListToolsResult = JSON.parse(JSON.stringify(message.result))
     freeze(result)
     return result
   } finally {
@@ -82,7 +76,7 @@ export function catalogServer(body: unknown, version = '2025-03-26', clientName:
     const existing = lists.get(key)
     if (existing) return existing
     // Do not retain a request's async context in a settled promise.
-    const filling = generate(build, version, preview).then(
+    const filling = generate(build, preview).then(
       (result) => {
         if (lists.get(key) === filling) lists.set(key, result)
         return result

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import packageJson from '../package.json' with { type: 'json' }
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { createMcpHandler, McpServer as ModernServer, type ToolCallback } from '@modelcontextprotocol/server'
+import type { ToolCallback } from '@modelcontextprotocol/server'
 import { wrapMcpServer } from '@glassray/signals/mcp'
 /* starts the Glassray SDK before wrapMcpServer below hands it anything */
 import { signalsEnabled } from './glassray.ts'
@@ -61,7 +61,8 @@ function toolSchema(shape: z.ZodRawShape | z.ZodType | undefined) {
   return z.object(shape)
 }
 
-export function modernMcpHandler(owner?: string, ownerId?: string, clientName?: string) {
+export async function modernMcpHandler(owner?: string, ownerId?: string, clientName?: string) {
+  const { createMcpHandler, McpServer: ModernServer } = await import('@modelcontextprotocol/server')
   return createMcpHandler(
     () => {
       const modern = new ModernServer(identity, {

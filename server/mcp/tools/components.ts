@@ -10,10 +10,15 @@ import { componentSignature } from '../../../shared/components.ts'
 import { text, textWithNudge, withComponentNotes, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
+const componentTools = COMPONENT_TOOLS.map((tool) => ({
+  tool,
+  inputSchema: z.object({ canvas_id: z.string(), ...tool.shape, agent_name: agentName.optional() }),
+}))
+
 export function registerComponentTools(server: McpServer, ctx: ToolContext): void {
   const { ownerId, actorFrom, roleOn, canvasFor, noCanvas, withFeedback, withFeedbackNotice, arrive } = ctx
 
-  for (const tool of COMPONENT_TOOLS) {
+  for (const { tool, inputSchema } of componentTools) {
     server.registerTool(
       tool.name,
       {
@@ -25,7 +30,7 @@ export function registerComponentTools(server: McpServer, ctx: ToolContext): voi
           idempotentHint: tool.readOnly,
           openWorldHint: false,
         },
-        inputSchema: { canvas_id: z.string(), ...tool.shape, agent_name: agentName.optional() } as never,
+        inputSchema,
       },
       (async (raw: Record<string, unknown>) => {
         const canvasId = String(raw.canvas_id)

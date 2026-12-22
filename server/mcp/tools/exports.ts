@@ -37,6 +37,35 @@ import type { ToolContext } from '../context.ts'
 /** A PDF returned inline as base64; beyond this, export fewer frames. */
 const MAX_MCP_PDF_BYTES = 15_000_000
 
+const exportOptions = {
+  quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
+  scale: z
+    .number()
+    .min(MIN_EXPORT_SCALE)
+    .max(MAX_EXPORT_SCALE)
+    .optional()
+    .describe(`png/jpg scale, default ${DEFAULT_EXPORT_SCALE}`),
+  frame_ids: z
+    .array(z.string())
+    .max(MAX_PDF_FRAMES)
+    .optional()
+    .describe(`pdf/print-pdf extra frame ids (max ${MAX_PDF_FRAMES})`),
+  bleed_mm: z.number().min(0).max(MAX_BLEED_MM).optional().describe(`print-pdf bleed mm, default ${DEFAULT_BLEED_MM}`),
+  crop_marks: z.boolean().optional().describe('print-pdf crop marks, default true'),
+  pdfx: z.enum(['x4', 'x1a']).optional().describe('print-pdf standard, default x4'),
+  profile: z.string().optional().describe('print-pdf CMYK profile id'),
+  print_colors: z
+    .array(
+      z.object({
+        hex: z.string(),
+        cmyk: z.object({ c: z.number(), m: z.number(), y: z.number(), k: z.number() }),
+      }),
+    )
+    .max(300)
+    .optional()
+    .describe('print-pdf exact hex→CMYK (0-100) overrides'),
+}
+
 export function registerExportTools(server: McpServer, ctx: ToolContext): void {
   const { owner, ownerId, canvasFor, frameFor, noFrame } = ctx
 
@@ -143,37 +172,7 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
           .enum(['png', 'jpg', ...formats, 'pdf', 'print-pdf'])
           .optional()
           .describe('default png'),
-        quality: z.number().min(1).max(100).optional().describe('jpg only, default 90'),
-        scale: z
-          .number()
-          .min(MIN_EXPORT_SCALE)
-          .max(MAX_EXPORT_SCALE)
-          .optional()
-          .describe(`png/jpg scale, default ${DEFAULT_EXPORT_SCALE}`),
-        frame_ids: z
-          .array(z.string())
-          .max(MAX_PDF_FRAMES)
-          .optional()
-          .describe(`pdf/print-pdf extra frame ids (max ${MAX_PDF_FRAMES})`),
-        bleed_mm: z
-          .number()
-          .min(0)
-          .max(MAX_BLEED_MM)
-          .optional()
-          .describe(`print-pdf bleed mm, default ${DEFAULT_BLEED_MM}`),
-        crop_marks: z.boolean().optional().describe('print-pdf crop marks, default true'),
-        pdfx: z.enum(['x4', 'x1a']).optional().describe('print-pdf standard, default x4'),
-        profile: z.string().optional().describe('print-pdf CMYK profile id'),
-        print_colors: z
-          .array(
-            z.object({
-              hex: z.string(),
-              cmyk: z.object({ c: z.number(), m: z.number(), y: z.number(), k: z.number() }),
-            }),
-          )
-          .max(300)
-          .optional()
-          .describe('print-pdf exact hex→CMYK (0-100) overrides'),
+        ...exportOptions,
       },
     },
     async ({ frame_id, format, quality, scale, frame_ids, bleed_mm, crop_marks, pdfx, profile, print_colors }) => {

@@ -5,6 +5,28 @@ import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from '
 import { text, textWithNudge, REVIEW_NUDGE, err } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
+const takeRepoCardsInput = z.object({
+  canvas_id: z.string(),
+  agent_name: agentName,
+  limit: z.number().int().min(1).max(12).optional().describe('How many cards to hold at once (default 4).'),
+})
+
+const readRepoFilesInput = z.object({
+  canvas_id: z.string(),
+  card_id: z.string(),
+  paths: z.array(z.string()).min(1).max(15),
+  agent_name: agentName,
+})
+
+const finishRepoCardInput = z.object({
+  canvas_id: z.string(),
+  card_id: z.string(),
+  html: z.string().max(1_000_000).optional(),
+  markdown: z.string().max(60_000).optional(),
+  failed_reason: z.string().max(300).optional(),
+  agent_name: agentName,
+})
+
 export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void {
   const { ownerId, actorFrom, canvasFor, noCanvas, withFeedback, arrive } = ctx
 
@@ -17,11 +39,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
       description:
         'Claim queued GitHub repo import cards on a canvas (design-system and screen cards with repo tree). Take and finish the design-system cards first: their guide grounds the screens. Read files with read_repo_files, deliver with finish_repo_card.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-      inputSchema: {
-        canvas_id: z.string(),
-        agent_name: agentName,
-        limit: z.number().int().min(1).max(12).optional().describe('How many cards to hold at once (default 4).'),
-      },
+      inputSchema: takeRepoCardsInput,
     },
     async ({ canvas_id, agent_name, limit }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
@@ -77,12 +95,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
       title: 'Read files from an imported GitHub repo',
       description: 'Read up to 15 files (~100 KB) from a repo import card you hold.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-      inputSchema: {
-        canvas_id: z.string(),
-        card_id: z.string(),
-        paths: z.array(z.string()).min(1).max(15),
-        agent_name: agentName,
-      },
+      inputSchema: readRepoFilesInput,
     },
     async ({ canvas_id, card_id, paths, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
@@ -103,14 +116,7 @@ export function registerRepoCardTools(server: McpServer, ctx: ToolContext): void
       description:
         'Deliver a held repo import card: pass html (screen), markdown (design-system guideline), or failed_reason.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-      inputSchema: {
-        canvas_id: z.string(),
-        card_id: z.string(),
-        html: z.string().max(1_000_000).optional(),
-        markdown: z.string().max(60_000).optional(),
-        failed_reason: z.string().max(300).optional(),
-        agent_name: agentName,
-      },
+      inputSchema: finishRepoCardInput,
     },
     async ({ canvas_id, card_id, html, markdown, failed_reason, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)

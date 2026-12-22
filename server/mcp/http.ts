@@ -1,10 +1,9 @@
-import { toNodeHandler } from '@modelcontextprotocol/node'
+import type { McpHttpHandler } from '@modelcontextprotocol/server'
 import {
-  CLIENT_INFO_META_KEY,
-  isJsonContentType,
-  isLegacyRequest,
-  type McpHttpHandler,
-} from '@modelcontextprotocol/server'
+  isJSONRPCRequest,
+  isJSONRPCNotification,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from '@modelcontextprotocol/sdk/types.js'
 import { catalogServer } from './toolCatalog.ts'
 import { reportError } from '../errorReports.ts'
 import { createHash } from 'node:crypto'
@@ -67,11 +66,33 @@ async function oauthClientName(clientId: string): Promise<string | undefined> {
   return name
 }
 
+// Plain v1 messages need only the SDK already serving them. Let the modern
+// SDK decide every envelope, unfamiliar revision, batch and invalid shape.
+function plainLegacy(req: Request, body: unknown) {
+  const version = req.get('mcp-protocol-version')
+  const type = req.get('content-type')
+  return (
+    (type === 'application/json' || type === 'application/json; charset=utf-8') &&
+    (!version || SUPPORTED_PROTOCOL_VERSIONS.includes(version)) &&
+    (isJSONRPCRequest(body) || isJSONRPCNotification(body)) &&
+    (!body.params?._meta || !('io.modelcontextprotocol/protocolVersion' in body.params._meta))
+  )
+}
+
+async function classifyPost(req: Request, body: unknown) {
+  if (plainLegacy(req, body)) return 'legacy'
+  const sdk = await import('@modelcontextprotocol/server')
+  if (!sdk.isJsonContentType(req.get('content-type'))) return 'unsupported'
+  // The SDK reads only headers and method when given the parsed body.
+  const request = new Request('http://localhost/mcp', { method: req.method, headers: req.headers as HeadersInit })
+  return (await sdk.isLegacyRequest(request, body)) ? 'legacy' : sdk
+}
+
 export async function serveMcpRequest(
   req: Request,
   res: Response,
   buildMcpServer: (owner?: string, ownerId?: string, clientName?: string) => McpServer,
-  modernHandler: (owner?: string, ownerId?: string, clientName?: string) => McpHttpHandler,
+  modernHandler: (owner?: string, ownerId?: string, clientName?: string) => Promise<McpHttpHandler>,
 ) {
   if (req.method !== 'POST') {
     res.status(405).json({
@@ -174,16 +195,14 @@ export async function serveMcpRequest(
     }
   }
   const oauthClientId = session?.clientId
-  if (!isJsonContentType(req.get('content-type'))) {
+  const body = req.body ?? null
+  const protocol = await classifyPost(req, body)
+  if (protocol === 'unsupported') {
     res.status(415).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Expected application/json' }, id: null })
     return
   }
-  const body = req.body ?? null
-  // The SDK reads only headers and method from this Request when given a
-  // parsed body. Avoid serializing a potentially large design for routing.
-  const request = new Request('http://localhost/mcp', { method: req.method, headers: req.headers as HeadersInit })
-  if (!(await isLegacyRequest(request, body))) {
-    const name = body?.params?._meta?.[CLIENT_INFO_META_KEY]?.name
+  if (protocol !== 'legacy') {
+    const name = body?.params?._meta?.[protocol.CLIENT_INFO_META_KEY]?.name
     const client =
       typeof name === 'string' && name.trim()
         ? name.trim().slice(0, 80)
@@ -191,7 +210,8 @@ export async function serveMcpRequest(
           ? await oauthClientName(oauthClientId)
           : undefined
     const owner = session?.userId ? await getUserName(session.userId) : undefined
-    const handler = modernHandler(owner, session?.userId ?? undefined, client)
+    const { toNodeHandler } = await import('@modelcontextprotocol/node')
+    const handler = await modernHandler(owner, session?.userId ?? undefined, client)
     try {
       await toNodeHandler(handler)(req, res, body)
     } finally {
