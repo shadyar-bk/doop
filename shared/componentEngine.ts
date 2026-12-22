@@ -39,7 +39,7 @@ import {
   type PartOverride,
 } from './components.ts'
 import { isElementId, newElementId, randomId, randomBytes } from './elementId.ts'
-import { DOOP_ATTR } from './doopAttrs.ts'
+import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
 
 /* Every parse the engine makes goes through these two. The server puts its work budget in
    front of them (server/componentEngine.ts, server/workBudget.ts) and a canvas actor its own
@@ -2110,12 +2110,46 @@ export function stampParts(root: Element): boolean {
   return changed
 }
 
+/**
+ * What an instance with nothing overridden wears on its root for its props: `data-<name>` at
+ * the default of every prop `markRoot` marks the root with. Read off `markRoot` itself, so the
+ * two cannot disagree about which props those are.
+ */
+export function defaultRootAttrs(def: Revision): Map<string, string> {
+  const worn = new Map<string, string>()
+  const probe = def.props.length ? parseTemplateRoot('<i></i>') : undefined
+  if (!probe) return worn
+  markRoot(probe, def, '', {})
+  for (const { name, value } of probe.attrs) if (!name.startsWith(DOOP_ATTR_PREFIX)) worn.set(name, value)
+  return worn
+}
+
+/**
+ * A main's root wears what a default instance's does (`defaultRootAttrs`), so a rule keyed on
+ * the default variant (`.row[data-kind="row"]`) styles the main as it styles such an instance.
+ * The attributes are the main's alone: `templateFromMain` leaves them out, and every instance
+ * gets its own from `markRoot`. A main that is itself an instance of another component is left
+ * as it is: there the attributes are that instance's prop values. True when the main changed.
+ */
+export function wearRootDefaults(main: Element, def: Revision): boolean {
+  if (main.tagName === USE_TAG || attrOf(main, DOOP_ATTR.instance) !== undefined) return false
+  let changed = false
+  for (const [name, value] of defaultRootAttrs(def)) {
+    if (attrOf(main, name) === value) continue
+    setAttr(main, name, value)
+    changed = true
+  }
+  return changed
+}
+
 /** The main's markup as a template: no main marker, no element ids (each instance
- *  gets its own), nested instances compact. */
-export function templateFromMain(main: Element, ctx: EngineContext): string {
+ *  gets its own), nested instances compact, and without the attributes in `worn`
+ *  (`wearRootDefaults`). */
+export function templateFromMain(main: Element, ctx: EngineContext, worn: Iterable<string> = []): string {
   const clone = elementKids(rootFragment(serializeOuter(main)))[0]
   if (!clone) return ''
   setAttr(clone, DOOP_ATTR.component, null)
+  for (const name of worn) setAttr(clone, name, null)
   const walk = (node: Element) => {
     setAttr(node, DOOP_ATTR.id, null)
     compactKeepingParts(node, ctx)

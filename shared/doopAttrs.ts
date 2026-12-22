@@ -65,6 +65,8 @@ export const DOOP_ATTR = {
   componentHead: 'data-doop-component-head',
   /** the stylesheet update_component writes in the frame holding the main */
   componentSource: 'data-doop-component-source',
+  /** the reset a main's own frame starts with: that frame's, never part of the component's CSS */
+  mainReset: 'data-doop-main-reset',
   /** a detached instance's root: `<component id>.<rev>`, what its frozen stylesheet is scoped to */
   detachedFrom: 'data-doop-detached-from',
   /** that frozen stylesheet, in the head of the frame holding the detached element */

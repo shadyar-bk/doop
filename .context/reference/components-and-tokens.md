@@ -201,6 +201,32 @@ page: [INDEX.md](INDEX.md).
   is said once per stream (`streamChunkNotes`), on the first chunk that shows a screen. Notes go
   right after a result's data, ahead of the generic nudges. Tests: `reuseNotes.test.ts`, the
   `create_components` cases in `componentTools.chrome.test.ts`, `tokenComponentGuidance.fast.test.ts`.
+- A main looks like an instance with default props. Its root wears what such an instance's does:
+  `data-<name>` at the default of every prop that marks the root (`defaultRootAttrs` in
+  `shared/componentEngine.ts`, read off `markRoot`), so a rule keyed on the default variant
+  (`.row[data-kind="row"]`) styles the main too. `prepareMains` (`shared/framePipeline.ts`) puts
+  them on every main a frame write carries, made from markup or from an element, and brings them
+  up to a default that changed; they are the main's alone, since `templateFromMain` leaves them
+  out and each instance gets its own. So nothing is backfilled: a main stored without them gets
+  them on its frame's next write (an edit, `update_component`, a propagation pass), with no new
+  revision. The frame of a main made from markup (`mainFrameDoc` in `shared/componentCommands.ts`)
+  is a frame like the ones instances sit in: it starts with the reset the guide asks of every
+  frame, in a `<style data-doop-main-reset>` block that is the frame's and never read into the
+  component's CSS (`MANAGED_STYLE_ATTRS`), and its body takes the canvas's page colors as token
+  references (`pageColorTokens` in `shared/designTokens.ts`): the first color token named
+  `background`, `bg`, `ground`, `page`, `canvas`, `paper` or `surface`, under `--color-` or bare,
+  and with it the first named `foreground`, `fg`, `ink` or `text`. A canvas with neither form may
+  prefix its tokens with a namespace of its own, so `--<namespace>-<role>` is looked for next, the
+  namespace one segment (`--ui-background`, `--md-surface`; `--ui-card-background` is a part's
+  color): the most telling role any such token uses decides, and it is taken only when one token
+  uses it, so `--card-background` beside `--panel-background` picks neither and no weaker role is
+  tried. The text color then comes from that namespace first (`--ui-foreground`, never
+  `--ui-muted-foreground`), then by its exact name. A canvas that names no such
+  background gives none: the body stays `transparent` and shows the white a design without a
+  background sits on, since a guessed fill could be as wrong as none. That document is stored
+  as written, so the frame of a main made before it had the reset and the colors is left as it
+  is; `COMPONENTS` in `server/guide.ts` tells agents how to give it both. Tests:
+  `componentMainFrame.chrome.test.ts`.
 - Reuse notes (`server/reuseNotes.ts`): a whole-frame write (MCP `create_frame`, `set_frame_html`, the
   `done` chunk of a stream; the resident's `create_frame`, `set_frame_html`, `commit_frame_rewrite`)
   gets `componentWriteNotes(frame, { review: true })`, which adds what the frame should have reused:

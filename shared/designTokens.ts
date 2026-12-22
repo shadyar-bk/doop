@@ -193,6 +193,66 @@ export function sortTokens(tokens: readonly DesignToken[]): DesignToken[] {
   )
 }
 
+/* What a canvas calls the color behind a page and the color of text on it, most telling name
+   first. Each is looked for under the `--color-` namespace and bare (`--color-ground`,
+   `--background`), then under one namespace of the canvas's own (`--ui-background`). */
+const PAGE_BACKGROUND_ROLES = ['background', 'bg', 'ground', 'page', 'canvas', 'paper', 'surface']
+const PAGE_TEXT_ROLES = ['foreground', 'fg', 'ink', 'text']
+
+/** A canvas's color tokens by name in lowercase, each with its name as written. */
+type ColorNames = ReadonlyMap<string, string>
+
+function exactColor(colors: ColorNames, roles: readonly string[], namespaces = ['color-', '']): string | undefined {
+  for (const role of roles) {
+    for (const namespace of namespaces) {
+      const name = colors.get(`--${namespace}${role}`)
+      if (name) return name
+    }
+  }
+  return undefined
+}
+
+/**
+ * The one color token named `--<namespace>-<role>`, the namespace a single segment, as a design
+ * system that prefixes its tokens names them (`--ui-background`, `--md-surface`). A name with
+ * more before the role is a part's color (`--ui-card-background`). The most telling role any
+ * such token uses decides: several tokens there (`--card-background`, `--panel-background`)
+ * mean the word names parts on this canvas, so none is picked and no weaker role is tried.
+ */
+function namespacedColor(
+  colors: ColorNames,
+  roles: readonly string[],
+): { name: string; namespace: string } | undefined {
+  for (const role of roles) {
+    const found = [...colors.keys()].flatMap((name) => {
+      const namespace = name.endsWith(`-${role}`) ? name.slice(2, -role.length - 1) : ''
+      return namespace && !namespace.includes('-') ? [{ name: colors.get(name)!, namespace }] : []
+    })
+    if (found.length) return found.length === 1 ? found[0] : undefined
+  }
+  return undefined
+}
+
+/**
+ * The tokens a document with no design of its own takes its page from (a component main's
+ * frame): the canvas's background color, and the text color that goes with it. Found by name
+ * alone, so a canvas that names its background some other way has none, and the text color
+ * is never given without a background to sit on. A background found under a namespace takes
+ * the text color of that namespace first (`--ui-background` goes with `--ui-foreground`).
+ */
+export function pageColorTokens(tokens: readonly DesignToken[]): { background?: string; text?: string } {
+  const colors = new Map<string, string>()
+  for (const token of tokens) if (token.type === 'color') colors.set(token.name.toLowerCase(), token.name)
+  const exact = exactColor(colors, PAGE_BACKGROUND_ROLES)
+  const namespaced = exact ? undefined : namespacedColor(colors, PAGE_BACKGROUND_ROLES)
+  const background = exact ?? namespaced?.name
+  if (!background) return {}
+  const text =
+    (namespaced && exactColor(colors, PAGE_TEXT_ROLES, [`${namespaced.namespace}-`])) ??
+    exactColor(colors, PAGE_TEXT_ROLES)
+  return text ? { background, text } : { background }
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
