@@ -290,7 +290,7 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
         html: '<main><doop-use component="Badge" label="Old"></doop-use><p  id="other">Old</p></main>',
       }),
     )
-    const sibling = '<main>' + 'x'.repeat(10000) + '</main>'
+    const sibling = '<main>' + 'x '.repeat(5000) + '</main>'
     await json(ada.post('/api/canvases/' + own.id + '/frames', { name: 'Leave cold', html: sibling }))
     const actor = actors.CanvasActor.get(own.id)
     const stored = async () => (await actor.frames([page.id]))[0]!
@@ -1306,12 +1306,27 @@ describe.skipIf(!ACTORS)('canvas-actors', { timeout: 60_000 }, () => {
     expect(await loadedCanvases()).toBe(loaded + 1)
   })
 
+  it('stores only hosted URLs after a browser edit falls back to the API and refuses inline chunks', async () => {
+    const page = await json<Canvas>(ada.post('/api/canvases', { name: 'Inline files' }))
+    const original = await json<Frame>(ada.post(`/api/canvases/${page.id}/frames`, { name: 'Photo', html: '<main/>' }))
+    const path = '/api/frames/' + original.id
+    const html = '<img src="data:image/png;base64,iVBORw0KGgo=">'
+    const saved = await json<Frame>(
+      ada.patch(path, { html, requestId: crypto.randomUUID(), expectedUpdatedAt: original.updatedAt }),
+    )
+    expect(saved.html).toContain('/a/')
+    expect(saved.html).not.toContain('base64')
+    expect((await ada.post(path + '/append', { start: true, html_chunk: html })).status).toBe(422)
+    const [stored] = await actors.CanvasActor.get(page.id).frames([original.id])
+    expect(stored?.html).toBe(saved.html)
+  })
+
   it('loads a canvas larger than one read from its index and batches of frames', async () => {
     const big = await json<Canvas>(ada.post('/api/canvases', { name: 'Large' }))
     /* three frames of 1.8M characters: more than one 4M read, so the load takes two */
     const made: Frame[] = []
     for (const name of ['One', 'Two', 'Three']) {
-      const html = `<div>${name}${'a'.repeat(1_800_000)}</div>`
+      const html = `<div>${name}${'a '.repeat(900_000)}</div>`
       made.push(await json<Frame>(ada.post(`/api/canvases/${big.id}/frames`, { name, html })))
     }
     await until(async () => (await actors.CanvasActor.get(big.id).index()).frames.length === 3)

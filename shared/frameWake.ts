@@ -229,6 +229,8 @@ export function needsWaking(stored: string, defs: readonly ComponentDef[]): bool
 /** One stored frame read where there is no store around it. */
 export interface StoredRead {
   html: string
+  /** A local page read must persist written-out instances brought up to date. */
+  upgraded?: true
   /** why the frame could not be rendered in full: `html` is then the frame with its
    *  references as placeholders (as stored, should that fail too), or, when only bringing
    *  written-out instances up to date failed, the frame with those left as they were stored */
@@ -302,6 +304,7 @@ export function readStored(
     if (strict && overBudget) throw overBudget
     return {
       html,
+      ...(report.upgraded ? { upgraded: true } : {}),
       ...(report.leftBehind === undefined ? {} : { failure: report.leftBehind }),
       ...(overBudget ? { overBudget: true } : {}),
       ...(report.lost ? { lost: report.lost } : {}),

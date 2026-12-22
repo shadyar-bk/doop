@@ -49,13 +49,22 @@ import {
 } from './componentActions.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { editWithWorker, saveWithWorker } from './frameEdit.ts'
+import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
+import { WriteRefusedError } from './writeRefusal.ts'
 import { componentReuseNotes } from './reuseNotes.ts'
 import * as propagation from './propagation.ts'
 import type { FrameEdit } from '../shared/frameCommands.ts'
-import type { Existing, Surface } from '../shared/inlineData.ts'
-import { WriteRefusedError } from './writeRefusal.ts'
+import { newInlineData, type Existing, type Surface } from '../shared/inlineData.ts'
 import { chunkInlineData } from '../shared/streamCommands.ts'
-import { describeInlineData, heldForms, inlineDataRefusal, storedHtmlOf } from './inlineData.ts'
+import {
+  componentMarkup,
+  componentUpdateFields,
+  describeInlineData,
+  heldForms,
+  inlineDataRefusal,
+  storedHtmlOf,
+  submittedText,
+} from './inlineData.ts'
 import { withoutNul } from '../shared/nulBytes.ts'
 import { inTransaction, transaction } from './journal.ts'
 import { updateFrameMeta, type FrameMetaPatch } from './pageTools.ts'
@@ -109,6 +118,7 @@ export type CreateFrameCommand = {
   type: 'create-frame'
   input: Parameters<typeof actions.createFrame>[1]
   actor: Actor
+  uploaderId?: string
   /** an agent's frame: refused, nothing written, if its HTML holds inline data */
   inline?: Surface
 }
@@ -122,6 +132,7 @@ export type WriteFrameCommand = {
   frameId: string
   patch: Parameters<typeof actions.updateFrame>[1]
   actor: Actor
+  uploaderId?: string
   replace?: boolean
   /** written only while the frame is still at this version */
   ifUpdatedAt?: number
@@ -234,7 +245,7 @@ export type CopyPageCommand = {
 }
 
 /** The next chunk of a stream into a frame (actions.appendFrameHtml): `start` begins it,
- *  replacing the design, `done` ends and settles it. With `inline`, refused when the chunk
+ *  replacing the design, `done` ends and settles it. Refused when the chunk
  *  adds inline data, read joined to the end of the stream so far (`appendLocally`). */
 export type AppendFrameHtmlCommand = {
   type: 'append-frame-html'
@@ -715,15 +726,13 @@ const local = {
     if (inline) return { ok: false, inline }
     return actions.createFrame(canvasId, command.input, command.actor)
   },
-  'write-frame': (canvasId, command) => {
+  'write-frame': (_canvasId, command) => {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
     const frame = store.getFrame(command.frameId)
     const inline =
       command.inline &&
       inlineDataRefusal(command.patch.html, frame ? heldOf(frame, command.inline) : '', command.inline)
     if (inline) return { ok: false as const, inline }
-    if (frame && command.browser && command.actor.kind === 'user' && !command.inline && !command.replace)
-      return saveBrowserFrame(canvasId, frame, command)
     return actions.updateFrame(command.frameId, command.patch, command.actor, command.replace ? { replace: true } : {})
   },
   'append-frame-html': (_canvasId, command) => appendLocally(command),
@@ -834,6 +843,10 @@ export function runCanvasWrite<const C extends CanvasWrite>(
        a revision: the canvas's components' earlier revisions are read first, once */
     const revisions = store.revisionsGate(canvasId)
     if (revisions) return revisions.then(() => runCanvasWrite(canvasId, command))
+    if ((command.type === 'create-frame' || command.type === 'write-frame') && !command.inline) {
+      const pending = prepareFrameWrite(canvasId, command)
+      if (pending) return pending as Promise<CanvasWriteResult<C>>
+    }
     /* canvas-actors: a canvas kept in an actor is written there, once a new one's seed is in,
        and memory is fed from what it committed (server/actorHost.ts); the
        answer is the local host's, read after */
@@ -858,9 +871,58 @@ export function runCanvasWrite<const C extends CanvasWrite>(
   }
 }
 
+/** Store inline files before dispatch. Local browser saves do this inside
+ * their per-frame queue so each save compares against the previous one. */
+function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | WriteFrameCommand) {
+  const frame = command.type === 'write-frame' ? store.getFrame(command.frameId) : undefined
+  if (
+    command.type === 'write-frame' &&
+    frame &&
+    command.browser &&
+    command.actor.kind === 'user' &&
+    !command.replace &&
+    !isActorCanvas(canvasId)
+  )
+    return Promise.resolve(saveBrowserFrame(canvasId, frame, command))
+  const html = command.type === 'create-frame' ? command.input.html : command.patch.html
+  if (!html || (command.type === 'write-frame' && !frame)) return
+  const assets = frameAssets(canvasId, html, () => (frame ? storedHtmlOf(frame) : ''))
+  if (!assets) return
+  const save = () => assets.save(command.actor.name, command.uploaderId)
+  if (command.type === 'create-frame') {
+    const input = { ...command.input, html: assets.html }
+    return save().then(() => runCanvasWrite(canvasId, { ...command, input, inline: undefined }))
+  }
+  const patch = { ...command.patch, html: assets.html }
+  // Do not let an upload overwrite an intervening edit.
+  const ifUpdatedAt = command.ifUpdatedAt ?? frame?.updatedAt
+  return save().then(() => runCanvasWrite(canvasId, { ...command, patch, ifUpdatedAt, inline: undefined }))
+}
+
+/** Component and instance commands can put markup, CSS and prop values
+ * straight into frames without submitting a whole document. */
+function checkComponentFiles(canvasId: string, command: CanvasWrite) {
+  const check = (value: unknown, existing: Existing = '') => {
+    if (newInlineData(submittedText(value), existing).length) throw new ComponentError(INLINE_REFUSAL)
+  }
+  switch (command.type) {
+    case 'create-component':
+      return check(command.from)
+    case 'create-components':
+      return check(command.entries)
+    case 'update-component':
+      return check(componentUpdateFields(command.input), () => componentMarkup(canvasId, command.component))
+    case 'insert-instance':
+      return check(command.input.props, () => componentMarkup(canvasId, undefined, command.input.frameId))
+    case 'change-instances':
+      return check(command.changes, () => componentMarkup(canvasId, undefined, command.frameId))
+  }
+}
+
 /** What the caller asserts, checked as the write starts: the frame is on `canvasId`, and still
  *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before. */
 function checkCommand(canvasId: string, command: CanvasWrite) {
+  checkComponentFiles(canvasId, command)
   if (command.type === 'change-instances' && env.DOOP_COMPACT_FRAME_STORAGE) {
     if (!env.isProduction && env.DOOP_TEST_HOOKS && env.DOOP_TEST_COMPONENT_CUTOVER)
       throw new ComponentError('Use a guarded component command. Read the frame and inspect its instances again.')
@@ -883,7 +945,7 @@ type SaveQueue = { pending?: Promise<Frame | undefined>; lastSaved?: number }
 const saving = new WeakMap<Frame, SaveQueue>()
 
 function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCommand) {
-  const { frameId, patch, actor } = command
+  const { frameId, actor } = command
   const submitted = frame.updatedAt
   const queue: SaveQueue = saving.get(frame) ?? {}
   const write = () => {
@@ -895,16 +957,20 @@ function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCom
     // stream or other writer that got there after it was submitted.
     const version = frame.updatedAt
     if (version !== submitted && version !== queue.lastSaved) throw new FrameVersionConflict(frame)
-    return saveWithWorker(frame, command, (preparedEdit) => {
-      if (store.getFrame(frameId) !== frame) return undefined
-      if (frame.updatedAt !== version) throw new FrameVersionConflict(frame)
-      const canvas = store.getCanvas(canvasId)
-      if (!canvas || (patch.pageId !== undefined && !canvasPages(canvas).some((page) => page.id === patch.pageId)))
-        return undefined
-      const saved = actions.updateFrame(frameId, patch, actor, { preparedEdit })
-      if (saved) queue.lastSaved = saved.updatedAt
-      return saved
-    })
+    const assets = command.patch.html ? frameAssets(canvasId, command.patch.html, () => storedHtmlOf(frame)) : undefined
+    const patch = assets ? { ...command.patch, html: assets.html } : command.patch
+    const save = () =>
+      saveWithWorker(frame, { ...command, patch }, (preparedEdit) => {
+        if (store.getFrame(frameId) !== frame) return undefined
+        if (frame.updatedAt !== version) throw new FrameVersionConflict(frame)
+        const canvas = store.getCanvas(canvasId)
+        if (!canvas || (patch.pageId !== undefined && !canvasPages(canvas).some((page) => page.id === patch.pageId)))
+          return undefined
+        const saved = actions.updateFrame(frameId, patch, actor, { preparedEdit })
+        if (saved) queue.lastSaved = saved.updatedAt
+        return saved
+      })
+    return assets ? assets.save(actor.name, command.uploaderId).then(save) : save()
   }
   const result = queue.pending ? queue.pending.then(write, write) : write()
   if (!(result instanceof Promise)) return result
@@ -1000,21 +1066,20 @@ function heldOf(frame: Frame, surface: Surface): Existing {
 function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
   const current = store.getFrame(command.frameId)
   if (!current) return { ok: false, missing: true }
-  if (command.inline) {
-    /* the agent's own text, joined to the end of its stream so far (shared/streamCommands.ts) */
-    const found = chunkInlineData(command.chunk, {
-      start: command.start,
-      stream: actions.streamState(command.frameId),
-      html: current.html,
-    })
-    const refusal = found && describeInlineData(found.found, command.inline)
-    /* refused only for what it completes: the earlier pieces are in the frame already */
-    const inline =
-      refusal && found.completes
-        ? `${refusal.replace('Refused, nothing was written:', 'Refused, this chunk was not written:')}\nThe size above counts what your earlier chunks sent too: the start of that block is already in the frame. Begin the frame again (start=true) and stream it without the block.`
-        : refusal
-    if (inline) return { ok: false, inline }
-  }
+  /* the submitted text, joined to the end of its stream so far (shared/streamCommands.ts) */
+  const found = chunkInlineData(command.chunk, {
+    start: command.start,
+    stream: actions.streamState(command.frameId),
+    html: current.html,
+  })
+  if (found && !command.inline) throw new WriteRefusedError(INLINE_REFUSAL)
+  const refusal = found && describeInlineData(found.found, command.inline)
+  /* refused only for what it completes: the earlier pieces are in the frame already */
+  const inline =
+    refusal && found.completes
+      ? `${refusal.replace('Refused, nothing was written:', 'Refused, this chunk was not written:')}\nThe size above counts what your earlier chunks sent too: the start of that block is already in the frame. Begin the frame again (start=true) and stream it without the block.`
+      : refusal
+  if (inline) return { ok: false, inline }
   const frame = actions.appendFrameHtml(command.frameId, command.chunk, command.actor, {
     ...(command.start !== undefined ? { start: command.start } : {}),
     ...(command.done !== undefined ? { done: command.done } : {}),

@@ -6,11 +6,13 @@ import type { OpenTransaction } from '../journal.ts'
 import { RendererBusyError } from '../renderBrowser.ts'
 import { reportError } from '../errorReports.ts'
 import { CanvasMismatchError, FRAME_CHANGED, FrameVersionConflict } from '../canvasWrites.ts'
+import { WriteRefusedError } from '../writeRefusal.ts'
 
 /** A canvas write refused for what its caller asserted: the frame moved past the version the
  *  request edited (the same 409 and body `requireFrame` answers), or is on another canvas. */
 export const canvasWriteRefusal: express.ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) return next(error)
+  if (error instanceof WriteRefusedError) return res.status(422).json({ error: error.message })
   if (error instanceof FrameVersionConflict) return res.status(409).json({ error: FRAME_CHANGED, frame: error.frame })
   if (error instanceof PropertyCommitPending) return res.status(409).json({ error: error.message })
   if (error instanceof CanvasMismatchError) return res.status(409).json({ error: error.message })

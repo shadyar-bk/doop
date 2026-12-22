@@ -1173,7 +1173,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
         y: 100,
         width: 420,
         height: 320,
-        html: `<!doctype html><html><head><style>.guarded-hint { display: inline !important }/*${'x'.repeat(9000)}*/</style></head><body><doop-use component="Badge" label="Old" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal.component!.id}"},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><doop-use component="Caption"></doop-use><doop-use component="Caption" label="Neighbor"></doop-use><doop-use component="NoteRow"><template slot="accessory"><doop-use component="DeepNote"></doop-use></template></doop-use></template></doop-use><h1>Title</h1></body></html>`,
+        html: `<!doctype html><html><head><style>.guarded-hint { display: inline !important }/*${'x '.repeat(4500)}*/</style></head><body><doop-use component="Badge" label="Old" overrides='{"hint":{"text":"Custom"},"mark":{"swap":"${seal.component!.id}"},"title":{"style":{"color":"red"}}}'><template slot="note"><b>My note</b><doop-use component="Caption"></doop-use><doop-use component="Caption" label="Neighbor"></doop-use><doop-use component="NoteRow"><template slot="accessory"><doop-use component="DeepNote"></doop-use></template></doop-use></template></doop-use><h1>Title</h1></body></html>`,
       })
       return { canvasId: made.id, frameId: frame.id, sealId: seal.component!.id, captionId: caption.component!.id }
     })

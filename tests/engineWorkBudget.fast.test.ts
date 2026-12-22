@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fragmentIn, rootFragment } from '../server/componentEngine.ts'
+import { compactDocument, contextOfDefs, expandUses, fragmentIn, rootFragment } from '../server/componentEngine.ts'
 import { needsWaking, wakingHtml } from '../server/frameRest.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { runOperation, usage } from '../server/workBudget.ts'
@@ -54,5 +54,37 @@ describe('the shared component engine on the server', () => {
     expect(parsedIn(() => (awake = wakingHtml(stored, [def], 'test')))).toBeGreaterThan(0)
     expect(awake).toContain('class="badge"')
     expect(awake).not.toContain('<doop-use')
+  })
+
+  it('reads the content of nested slots at most once a level', () => {
+    const box = {
+      id: 'cbox000000',
+      name: 'Box',
+      description: '',
+      template:
+        '<div class="box" data-doop-part="p0"><div class="in" data-doop-part="p1" data-doop-slot="children"></div></div>',
+      css: '',
+      rawCss: '',
+      head: [],
+      props: [],
+      slots: [{ name: 'children' }],
+      rev: 1,
+      mainFrameId: null,
+      history: [],
+      createdAt: 1,
+      updatedAt: 1,
+      updatedBy: 'Ada',
+    } as unknown as ComponentDef
+    const depth = 4
+    const rows = '<p class="row">A row of text</p>'.repeat(500)
+    const use = (level: number): string =>
+      level ? `<doop-use component="Box" id="b${level}aaaa"><div>${use(level - 1)}</div></doop-use>` : rows
+    const context = () => contextOfDefs(() => [box])
+    const full = expandUses(use(depth), context(), [], 0, { final: true })
+    let compact = ''
+    /* it was two parses a level: the slot written out and parsed again, then its <doop-use> */
+    expect(parsedIn(() => (compact = compactDocument(full, context())))).toBeLessThan(full.length * (depth + 1))
+    expect(compact.match(/<doop-use/g)).toHaveLength(depth)
+    expect(compact).toContain(rows)
   })
 })

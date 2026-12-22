@@ -8,6 +8,7 @@ import * as persist from './db/persist.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
 import { searchFrameHtml, type SearchedFrame } from './frameSearch.ts'
 import { addPage, pageList, savePages } from './pageTools.ts'
+import { PrototypeScanError } from './prototypeIndex.ts'
 import { prototypeReport, prototypeUrl, setPrototypeStart } from './prototypeTools.ts'
 import { tokenImpact } from './tokenImpact.ts'
 import { store } from './store.ts'
@@ -133,8 +134,13 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   get_prototype: {
     access: 'view',
-    run(_input, { canvas }) {
-      return { ok: true, data: prototypeReport(canvas) }
+    async run(_input, { canvas }) {
+      try {
+        return { ok: true, data: await prototypeReport(canvas) }
+      } catch (error) {
+        if (error instanceof PrototypeScanError) return { ok: false, error: error.message }
+        throw error
+      }
     },
   },
   search_frames: {

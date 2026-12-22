@@ -95,6 +95,28 @@ describe('browser saves', () => {
 
   afterEach(() => vi.restoreAllMocks())
 
+  it('keeps an upload in save order and leaves the frame alone if storage fails', async () => {
+    const frame = screen()
+    const html = doc('<img src="data:image/png;base64,iVBORw0KGgo=">')
+    let finish!: () => void
+    const upload = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const put = vi.spyOn(await import('../server/assets.ts'), 'storeInlineAssets').mockReturnValueOnce(upload)
+    const first = save(frame, { html })
+    const last = save(frame, { html: doc('last') })
+    expect(put).toHaveBeenCalledOnce()
+    expect(frame.html).toBe(doc('before'))
+    finish()
+    await Promise.all([first, last])
+    expect(frame.html).toBe(doc('last'))
+
+    const version = frame.updatedAt
+    put.mockRejectedValueOnce(new Error('upload failed'))
+    await expect(save(frame, { html })).rejects.toThrow('upload failed')
+    expect(frame).toMatchObject({ html: doc('last'), updatedAt: version })
+  })
+
   it('protects the commit round trip from legacy writes and rechecks delayed documents', async () => {
     const { holdPropertyCommit, PropertyCommitPending } = await import('../server/propertyCommit.ts')
     const frame = screen()
@@ -702,20 +724,18 @@ describe('streams through the canvas write entry', () => {
       /^Refused, this chunk was not written:[\s\S]*Begin the frame again \(start=true\)/,
     )
     expect(store.getFrame(frame.id)?.html).not.toContain(`${half}"`)
-    /* the same chunk from a writer that is not checked (a person, the demo) is written */
-    expect(
-      (
-        await runCanvasWrite(canvasId, {
-          type: 'append-frame-html',
-          frameId: frame.id,
-          chunk: `<img src="data:image/png;base64,${base64(64)}">`,
-          actor: user,
-        })
-      ).ok,
-    ).toBe(true)
+    await expect(
+      runCanvasWrite(canvasId, {
+        type: 'append-frame-html',
+        frameId: frame.id,
+        chunk: `<img src="data:image/png;base64,${base64(64)}">`,
+        actor: user,
+      }),
+    ).rejects.toThrow(/base64/)
+    expect(store.getFrame(frame.id)?.html).not.toContain('data:image')
   })
 
-  it('checks a whole frame by each surface’s rule, only for commands that ask', async () => {
+  it('checks every whole document and keeps legacy frames editable', async () => {
     const uri = `data:image/png;base64,${base64(64)}`
     const refused = await runCanvasWrite(canvasId, {
       type: 'create-frame',
@@ -728,13 +748,26 @@ describe('streams through the canvas write entry', () => {
       inline: expect.stringMatching(/^Refused, nothing was written:/),
     })
     expect(store.getCanvas(canvasId)!.frames.some((frame) => frame.name === 'Agent')).toBe(false)
-    /* a person's frame is not checked */
-    const kept = await runCanvasWrite(canvasId, {
-      type: 'create-frame',
-      input: { name: 'Person', html: doc(`<img src="${uri}">`) },
+    const input = { name: 'Person', html: doc(`<img src="${uri}">`) }
+    await expect(runCanvasWrite(canvasId, { type: 'create-frame', input, actor: user })).rejects.toThrow(/base64/)
+    // A frame from before extraction with a file the asset store cannot read.
+    const kept = actions.createFrame(canvasId, input, user)!
+    const edited = await runCanvasWrite(canvasId, {
+      type: 'write-frame',
+      frameId: kept.id,
+      patch: { html: doc(`<p>New</p><img src="${uri}">`) },
       actor: user,
+      browser: true,
     })
-    expect(kept?.html).toContain(uri)
+    expect(edited?.html).toContain(uri)
+    const copied = await runCanvasWrite(canvasId, {
+      type: 'write-frame',
+      frameId: kept.id,
+      patch: { html: doc(`<img src="${uri}"><img src="${uri}">`) },
+      actor: agent,
+      inline: 'mcp',
+    })
+    expect(copied).toMatchObject({ ok: false, inline: expect.stringContaining('base64') })
     /* a rewrite may carry over what the frame holds, on either surface */
     for (const surface of ['mcp', 'resident'] as const) {
       const carried = await runCanvasWrite(canvasId, {

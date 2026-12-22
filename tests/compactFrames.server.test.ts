@@ -614,7 +614,7 @@ describe.each([
         '<p>below</p>',
         '<!-- 🦖 --><p  class="below">below</p><doop-use component="Badge" label="Right"></doop-use>',
       )
-      const padding = form === 'expanded' ? '<!--' + 'x'.repeat(35000) + '-->' : ''
+      const padding = form === 'expanded' ? '<!--' + 'x '.repeat(17500) + '-->' : ''
       const frame = await json<Frame>(
         owner.post('/api/canvases/' + canvas.id + '/frames', {
           name: 'Batch',

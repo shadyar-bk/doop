@@ -892,6 +892,13 @@ function partsBelow(root: Element | undefined): Map<string, PartInfo> {
   return parts
 }
 
+/** A copy of what an element holds, in a fragment of its own. */
+function cloneContent(el: Element): Tree.DocumentFragment {
+  const fragment = defaultTreeAdapter.createDocumentFragment()
+  fragment.childNodes = el.childNodes.map((child) => cloneNode(child, fragment))
+  return fragment
+}
+
 /** Read an instance's whole state from its markup: the marker's props and overrides,
  *  plus slot content and nested instances found in place. Nothing is diffed here, except that a
  *  nested instance matching the template's own `<doop-use>` is no override. */
@@ -904,7 +911,9 @@ export function readInstance(el: Element, def: Revision | undefined, ctx: Engine
   /* by the template's key: a nested root wears the outer component's on it */
   const rootKey = attrOf(templateRootShared(def.template) ?? el, DOOP_ATTR.part)
   const readSlot = (key: string, slot: Element, fallback: Element) => {
-    const clone = fragmentIn(serialize(slot), slot.tagName)
+    /* copied, never written out and parsed again: a slot holds the slots nested in it, so a parse
+       here is one more parse of the same markup for every level of nesting */
+    const clone = cloneContent(slot)
     const inherited = new Map<Element, string>()
     compactInTree(clone, ctx, (child, use) => {
       const part = attrOf(child, DOOP_ATTR.part)

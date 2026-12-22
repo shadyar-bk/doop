@@ -39,6 +39,11 @@ const command = {
   next: { kind: 'literal', value: 'Buy' },
 }
 
+it('refuses new base64 in a direct property edit', () => {
+  const next = { kind: 'literal', value: 'data:image/png;base64,iVBORw0KGgo=' }
+  expect(preparePropertyEdit(snapshot, { ...command, next })).toMatchObject({ kind: 'invalid' })
+})
+
 it('edits an older standalone root alongside a main and keeps unrelated overrides through a main change', () => {
   const def = {
     ...button,

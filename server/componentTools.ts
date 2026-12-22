@@ -36,7 +36,7 @@ import * as actions from './actions.ts'
 import { componentReuseNotes, componentSystemNotes, frameReuseNotes } from './reuseNotes.ts'
 import { store } from './store.ts'
 import type { Surface } from '../shared/inlineData.ts'
-import { inlineDataRefusal } from './inlineData.ts'
+import { componentMarkup, componentUpdateFields, inlineDataRefusal, submittedText } from './inlineData.ts'
 import { optional, WorkBudgetError } from './workBudget.ts'
 import { transaction } from './journal.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
@@ -836,38 +836,6 @@ async function readableConsumers(canvas: Canvas, canRead: ToolContext['canRead']
   return () => consumersAmong(canvas, inWorkspace).filter((consumer) => readable.has(consumer.canvas_id))
 }
 
-/** Every string a call submits (markup, css, find/replace, prop values), for the base64 check. */
-function submittedText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (Array.isArray(value)) return value.map(submittedText).join('\n')
-  if (value && typeof value === 'object') return Object.values(value).map(submittedText).join('\n')
-  return ''
-}
-
-/** What the call's targets already hold: the component (its stored template, styles and head, and
- *  its main frame) and the frame it writes to. Carrying those over is not a new upload. */
-function currentMarkup(input: Record<string, unknown>, context: ToolContext): string {
-  const parts: string[] = []
-  const html = (frameId: unknown) => {
-    if (typeof frameId !== 'string') return
-    try {
-      const frame = store.getFrame(frameId)
-      if (frame?.canvasId === context.canvas.id) parts.push(frame.html)
-    } catch {
-      /* not loaded: nothing to compare against */
-    }
-  }
-  if (typeof input.component === 'string') {
-    const def = findComponent(context.canvas.id, input.component)
-    if (def) {
-      parts.push(def.template, def.css, def.rawCss, ...def.head)
-      html(def.mainFrameId)
-    }
-  }
-  html(input.frame_id)
-  return parts.join('\n')
-}
-
 /** Run a tool's handler, turning a ComponentError into a message the agent can act on. */
 export async function runComponentTool(
   name: string,
@@ -876,7 +844,11 @@ export async function runComponentTool(
 ): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
   const tool = COMPONENT_TOOLS.find((candidate) => candidate.name === name)
   if (!tool) return { ok: false, error: `unknown tool ${name}` }
-  const inline = inlineDataRefusal(submittedText(input), currentMarkup(input, context), context.surface)
+  const inline = inlineDataRefusal(
+    submittedText(name === 'update_component' ? componentUpdateFields(input) : input),
+    () => componentMarkup(context.canvas.id, input.component, input.frame_id),
+    context.surface,
+  )
   if (inline) return { ok: false, error: inline }
   /* the canvas the tool was called on is loaded by its caller, and the one imported from here:
      nothing to import without it. A tool that reads other canvases' components (a library

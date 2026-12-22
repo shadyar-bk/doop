@@ -66,7 +66,7 @@ export function residentSource(frame: WireFrame) {
 
 /** Capture these from the expanded view while it is available. The compact source
  * may have a different length or hide a marker inside a component. */
-export function htmlOverview(html: string) {
+function htmlOverview(html: string) {
   return { length: html.length, empty: html.trim().length === 0, syncMarker: syncMarkerIn(html) }
 }
 
@@ -82,7 +82,23 @@ export function loadedHtmlLength(frame: Frame) {
   return typeof size === 'number' ? size : (size?.length ?? frame.html.length)
 }
 
-function forgetView(frame: Frame) {
+// A plain frame has no resident descriptor. Issue an opaque key lazily so
+// derived indexes need not retain the frame, its document or its components.
+const versions = new WeakMap<Frame, { html: string; key: symbol }>()
+
+export function htmlKey(frame: Frame): symbol {
+  const compact = resident(frame)
+  if (compact) return compact.key
+  const html = frame.html
+  const version = versions.get(frame)
+  if (version?.html === html) return version.key
+  const key = Symbol()
+  versions.set(frame, { html, key })
+  return key
+}
+
+export function forgetView(frame: Frame) {
+  versions.delete(frame)
   const current = resident(frame)
   if (current) views.delete(current.key)
 }
@@ -91,12 +107,16 @@ export function setResidentSource(
   frame: Frame,
   source: SourceHtml,
   render: (entry: Resident) => string,
-  size: Resident['size'],
+  initial: string | number,
   digest?: string,
   defs?: readonly ComponentDef[],
 ) {
   forgetView(frame)
   const key = Symbol()
+  // A verified cold read already paid for the first expansion. Reuse it for
+  // the join that caused the load, within the usual bounded cache.
+  if (typeof initial === 'string') views.read(key, () => initial)
+  const size = typeof initial === 'string' ? htmlOverview(initial) : initial
   const entry: Resident = { source, key, size, digest, defs }
   const get = () =>
     views.read(key, () => {

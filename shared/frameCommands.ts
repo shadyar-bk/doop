@@ -101,8 +101,8 @@ export function frameForms(stored: string, source: FormsSource, ctx: EngineConte
 
 /** What an agent may carry over without adding it, by the surface it writes through: over MCP
  *  every form it may have read the frame in, for the resident the frame as held alone. */
-export function heldText(forms: FrameForms): string {
-  return `${forms.stored}\n${forms.compact}\n${forms.composed}`
+export function heldText(forms: FrameForms): string[] {
+  return [forms.stored, forms.compact, forms.composed]
 }
 
 export type FrameEdit =
@@ -283,7 +283,7 @@ function createFrame(
   now: () => number,
 ): FrameCommandOutcome {
   const { input } = command
-  const found = command.inline && input.html ? newInlineData(input.html) : []
+  const found = input.html ? newInlineData(input.html) : []
   if (found.length) return { ok: false, inline: found }
   if (store.frame(command.frameId)) return { ok: false, exists: true }
   /* no id yet as the pass sees it: a main marker arriving in a new frame is a copy of that main */
@@ -332,9 +332,11 @@ function writeFrame(
   const before = store.frame(command.frameId)
   if (before && command.ifUpdatedAt !== undefined && before.updatedAt !== command.ifUpdatedAt)
     return { ok: false, conflict: before }
-  if (command.inline && command.patch.html) {
+  // Browser socket edits can reach this writer without the app server.
+  // A refusal sends the browser through the API, which can store files.
+  if (command.patch.html) {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
-    const held: Existing = before ? () => heldBy(store, command.frameId, command.inline!) : ''
+    const held: Existing = before ? () => heldBy(store, command.frameId, command.inline ?? 'resident') : ''
     const found = newInlineData(command.patch.html, held)
     if (found.length) return { ok: false, inline: found }
   }
@@ -485,7 +487,7 @@ function formsOf(store: FrameCommandStore, stored: string): FrameForms {
 }
 
 /** What the surface counts as already in the frame (server/canvasWrites.ts `heldOf`). */
-function heldBy(store: FrameCommandStore, frameId: string, surface: Surface): string {
+function heldBy(store: FrameCommandStore, frameId: string, surface: Surface): string | string[] {
   const stored = store.readHtml(frameId) ?? ''
   return surface === 'mcp' ? heldText(formsOf(store, stored)) : stored
 }

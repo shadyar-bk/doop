@@ -11,7 +11,7 @@ import { readStored, wakingHtml } from '../shared/frameWake.ts'
 import type { Frame } from '../shared/types.ts'
 import { env } from './env.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
-import { htmlOverview, resident, setResidentSource } from './frameHtml.ts'
+import { resident, setResidentSource } from './frameHtml.ts'
 import { runOperation } from './workBudget.ts'
 
 const digest = (text: string) => createHash('sha256').update(text, 'utf16le').digest('hex')
@@ -28,17 +28,18 @@ function reader(canvasId: string, frameId: string, source: SourceHtml, defs: Com
     })
 }
 
-/** Keep the compatibility view when the document is mixed, recovered,
- * exceeds the verification budget, or needs anything besides its source
- * and the current definitions to reproduce the exact loaded bytes. */
-export function retainCompactRead(frame: Frame, stored: string, view: string, defs: readonly ComponentDef[]) {
-  const { canvasId, id } = frame
-  if (!env.DOOP_COMPACT_FRAME_STORAGE) return
-  if (view.length >= WORKER_THRESHOLD) {
-    rememberBrowserSource(frame, stored)
-    return
-  }
+/** Return indices into the exact snapshot that rendered the frame. Only the
+ * main thread owns live definitions and can install a getter over them. */
+export function verifyCompactRead(
+  canvasId: string,
+  id: string,
+  stored: string,
+  view: string,
+  defs: readonly ComponentDef[],
+) {
   if (
+    !env.DOOP_COMPACT_FRAME_STORAGE ||
+    view.length >= WORKER_THRESHOLD ||
     stored.length >= WORKER_THRESHOLD ||
     !stored.includes('<doop-use ') ||
     stored.includes(DOOP_ATTR.instance) ||
@@ -47,7 +48,7 @@ export function retainCompactRead(frame: Frame, stored: string, view: string, de
   )
     return
   try {
-    const verified = runOperation('verify resident frame ' + id, canvasId, () => {
+    return runOperation('verify resident frame ' + id, canvasId, () => {
       const used = componentsUsedBy(view, defs)
       if (
         !used.length ||
@@ -56,14 +57,28 @@ export function retainCompactRead(frame: Frame, stored: string, view: string, de
         return
       const source = restingHtml(view, used)
       if (source !== stored || wakingHtml(source, used, id) !== view) return
-      const expected = digest(view)
-      return { source, expected, used, read: reader(canvasId, id, source, used, expected) }
+      return { source, expected: digest(view), indices: used.map((def) => defs.indexOf(def)) }
     })
-    if (verified)
-      setResidentSource(frame, verified.source, verified.read, htmlOverview(view), verified.expected, verified.used)
   } catch {
     // Verification is optional. The frame is already loaded and readable.
   }
+}
+
+/** Page loads have already checked the expansion on the worker. A standalone
+ * read does its own check. Keep the compatible view if verification failed. */
+export function retainCompactRead(
+  frame: Frame,
+  stored: string,
+  view: string,
+  defs: readonly ComponentDef[],
+  verified = verifyCompactRead(frame.canvasId, frame.id, stored, view, defs) ?? null,
+) {
+  if (!env.DOOP_COMPACT_FRAME_STORAGE) return
+  if (view.length >= WORKER_THRESHOLD) return rememberBrowserSource(frame, stored)
+  if (!verified) return
+  const { source, expected, indices } = verified
+  const used = indices.map((i) => defs[i]!)
+  setResidentSource(frame, source, reader(frame.canvasId, frame.id, source, used, expected), view, expected, used)
 }
 
 // A getter and its dependencies move together, including on journal rollback.

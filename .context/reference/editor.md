@@ -373,6 +373,15 @@ page: [INDEX.md](INDEX.md).
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototype.browser.test.ts` drives the player in Chromium.
+- MCP and the Doop Agent share the `get_prototype` reader (`server/prototypeIndex.ts`). It snapshots
+  frame order, names, flow starts and documents in one turn. One worker expands compact instances
+  and scans changed documents in batches. A 16 MiB cache holds up to 8,192 encoded scan results
+  keyed by the loaded document, including negative results. A rerender or reload gets a new key.
+  Each report resolves target names and missing frames against its own snapshot. Concurrent callers
+  share a scan of the same documents. Up to two revisions per canvas and eight scans overall can
+  be pending. A scan has 30 seconds, including queue time. The worker refuses more than 8,388,608
+  characters of indexed interaction data per report before the request thread decodes it. The caller
+  can retry when busy or on worker failure. Tests in `tests/prototypeIndex.test.ts` and `tests/prototypeMcp.test.ts`.
 - The player’s full screen button and F cover the tab strip. A screen's own key:f has priority.
   Escape and closing the player leave full screen if it began during playback. A window already
   in full screen when playback started stays there (`usePlayerFullScreen`).

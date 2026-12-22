@@ -29,6 +29,7 @@ export function mountFrameEditRoutes(app: express.Express): void {
     /* `hidden`, `locked` and `z` let undo bring a deleted frame back as it was */
     const frame = await runCanvasWrite(req.params.id, {
       type: 'create-frame',
+      uploaderId: req.user!.id,
       input: {
         name: String(name || 'Frame'),
         pageId,
@@ -119,6 +120,7 @@ export function mountFrameEditRoutes(app: express.Express): void {
     if (patch.rotation !== undefined) clean.rotation = normalizeRotation(patch.rotation)
     const frame = await runCanvasWrite(current.canvasId, {
       type: 'write-frame',
+      uploaderId: req.user!.id,
       browser: true,
       frameId: req.params.id,
       patch: clean,

@@ -64,6 +64,12 @@ page: [INDEX.md](INDEX.md).
 
 ## Images and icons
 
+- For full browser saves, imports and Design Sync, `server/frameAssets.ts` moves base64
+  images (up to 5 MB) and fonts (up to 10 MB) to absolute `/a/` URLs, preserving the document's
+  own font descriptors. Each write accepts up to 256 distinct files. A keyed digest of the
+  canvas ID and file bytes lets pages on that canvas reuse the same asset. Extracted images skip
+  model descriptions, including on restart (`describe_skipped = 'inline'`).
+
 - Image uploads (`server/assets.ts`) recognize PNG, JPEG, WebP, GIF, SVG and still AVIF by their bytes.
   Doop stores AVIF unchanged and serves it as `image/avif`. As with other raster images, the description
   worker sends the model a JPEG preview and agents get the original image URL.

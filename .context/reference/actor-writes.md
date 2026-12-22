@@ -66,9 +66,10 @@ page: [INDEX.md](INDEX.md).
   changed template that large, before entering its transaction. One reusable worker for actor canvases
   (`server/actorRenderWorker.ts`) renders one frame at a time against the definitions the commit will install.
   The feeder checks the live definitions and each frame's identity, HTML and stream state before publishing
-  the revision together. It renders newly loaded or changed frames from live state. Large propagation turns
-  and large reads on open or page load use the same worker and discard stale results. Local propagation
-  has a separate worker. Each worker times out a render after 30 s and exits after a minute idle.
+  the revision together. It renders newly loaded or changed frames from live state. Large actor propagation
+  turns use this same worker. Reads on open and page load share two page workers with local canvases,
+  with a 30 s deadline per frame including queue time. Both paths discard stale results. Local propagation
+  has a separate worker. Workers exit after a minute idle.
   An actor canvas's follower takes nothing in. The store refuses any other write of an actor canvas's frames, components or tokens
   (`requireFeeder`, `ActorCacheWriteError`), and persistence keeps only its rows (nothing is saved to the actor). Every command of the entry runs on an actor canvas
   (`server/actorHostCommands.ts`: each command as `run` takes it, how it is filed, the local host's answer read from
@@ -137,7 +138,9 @@ page: [INDEX.md](INDEX.md).
   edit left the HTML alone, which renders nothing, or when it cannot be read back) or with an error whose `code` it acts on: `conflict` carries the frame as it stands, which
   `api.updateFrame` turns into the app API's 409 (`EditConflict`); anything else (`needs`, a component a workspace
   library may publish; `definitions`, an edit that would save a component definition, a main edited by hand;
-  `unconfigured`; `refused`) is saved through the app API. Every edit carries one request id from first try to
+  `unconfigured`; `refused`) is saved through the app API. New base64 in a socket edit gets
+  `refused` so the app API can move supported files to asset storage before retrying.
+  Every edit carries one request id from first try to
   last, kept with the commit and its event in `browser_edits` (apart from `write_requests`; 500, a day): an edit
   whose answer was lost (a timeout, a closed socket) is sent again under it on a fresh socket, then through the app
   API with `requestId`, which on an actor canvas hands it to the actor (`CanvasActor.browserEdit`,

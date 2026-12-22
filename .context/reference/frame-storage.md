@@ -30,8 +30,8 @@ page: [INDEX.md](INDEX.md).
   frame row by its write generation. An explicit `saveFrameNow` still compacts inline because its
   caller needs that row on disk before it can continue. Tests include `frameCompaction.test.ts`.
   `wakingHtml` writes references out where the store reads frame HTML
-  (`store.wakeHtml`: page loads, `renderableFrame`, the version preview and restore), one frame per
-  operation and per turn of the event loop, and brings instances stored written out up to their
+  (`server/pageFrameWorker.ts` for page loads, `store.wakeHtml` for `renderableFrame`, the version
+  preview and restore), one frame per operation, and brings instances stored written out up to their
   components' current revision; a reference it cannot render is kept as a visible placeholder
   (`data-doop-lost-use`) that the next save stores as the reference again, never dropped. So a change to
   a component's markup writes no frame: frames in memory are rendered again (`store.rerenderFrame`:
@@ -112,6 +112,13 @@ page: [INDEX.md](INDEX.md).
   `leanFrameStorage.test.ts`, `leanFrames.server.test.ts` (both settings, legacy and composing
   connections, renders), `legacyFrames.fast.test.ts`, `sharedStyles.browser.test.ts`, the source case in
   `canvasActors.server.test.ts`.
+- Full-canvas REST reads (`GET /api/canvases/:id`, `server/canvasJson.ts`) stream one JSON object
+  for large answers and canvases with compact residents. A worker expands, composes for clients
+  without `x-doop-composes-frames`, and encodes frames in order from a single snapshot. Batches
+  target 524,288 characters, with one larger frame allowed alone. Sending waits up to 30 seconds for
+  the socket to drain. Streamed answers omit the ETag and Content-Length. Above two concurrent streams
+  for one canvas or eight in all, the route answers 503 with Retry-After. Tests in `canvasJson.test.ts`
+  and `canvasJson.server.test.ts`.
 - Editing the source as text (`shared/htmlSlots.ts`, `shared/htmlTokens.ts`): what goes into a frame's head or
   body (the token block, font faces and web-font links, component stylesheets and head tags, an import's marker,
   policy and `<base>`, the renderer's `<base>`) is inserted at an offset, so no other byte of the source moves:
@@ -147,16 +154,21 @@ page: [INDEX.md](INDEX.md).
   characters that is not a data: URI (`EMBEDDED_MIN_LENGTH`: a packed script bundle, a compressed
   data file in a string literal). Checked on what the call submits: MCP `create_frame`,
   `set_frame_html`, `append_frame_html` chunks, `edit_frame_html`'s `new_str`, every component
-  tool's strings, and the resident's create / set / edit / rewrite chunks. A URI the frame already
-  holds may be carried over (a PDF import embeds its fonts), so such a frame stays editable.
-  Human saves, imports and ingest are not checked. `LEAN_FRAMES` (MCP guide and resident prompt)
+  tool's strings, and the resident's create / set / edit / rewrite chunks. A URI already present
+  can carry over once per existing occurrence so legacy frames stay editable.
+  Browser saves, imports and Design Sync move supported base64 images and fonts to hosted
+  [assets](fonts-and-assets.md) before writing the document. Design Sync compares the rewritten
+  URLs on replay. Unsupported data URIs using base64 and new long blocks fail the write.
+  Browser streams check each chunk together with the previous tail. Component and instance
+  edits refuse new inline data, including replacements that complete a URI.
+  `LEAN_FRAMES` (MCP guide and resident prompt)
   covers the rest: big traced SVGs as uploaded `<img>`, libraries from a CDN, sample data, no icon
   sprite sheets, a poster instead of video. Fonts go in with `upload_font` (MCP: `source_url`,
   `local_file` ticket or `data`; resident: `source_url`; `server/canvasFontUpload.ts`): the file
   joins the library the canvas designs with (its workspace's for members, the owner's own on a
   personal canvas, refused for anyone else) through `addFont`, and the agent names the family.
   A font ticket's URL ends in `/` so curl appends the file name (`PUT /u/:token/:name`, 10 MB cap).
-  Tests: `inlineData.test.ts`.
+  Tests include `inlineData.test.ts` and `frameAssets.server.test.ts`.
 
 ## In memory and on the wire
 
@@ -185,8 +197,11 @@ page: [INDEX.md](INDEX.md).
   sharing each frame's read; `store.load(canvasId)` is every page, for work on the whole canvas;
   `store.loadForFrames` is a frame write's: its page plus every component main (a write that carries a main
   asks whether it lives in another frame). What a read takes into memory is the frame rendered: stored
-  component references are written out, each frame in its own operation and turn of the event loop
-  (`store.wakeHtml`, Compact frame storage); a frame that cannot be rendered within its budget fails the load. `evictIdle` drops a page after `CANVAS_IDLE_MS` (10 min) unused,
+  component references are expanded and checked for lossless storage on two shared workers
+  (`server/pageFrameWorker.ts`). Each load submits one frame at a time. Plain documents stay on the
+  request thread. A concurrent write wins, and a change to the definitions leaves the frame for the
+  next load pass. Verified views seed the bounded expansion cache. Tests in `tests/lazyFrameHtml.test.ts`.
+  `evictIdle` drops a page after `CANVAS_IDLE_MS` (10 min) unused,
   never while a load is on its canvas, a `store.hold` keeps it (a hold names a scope: `'all'` for an agent run,
   a job or a whole-canvas route, else the pages and frames a write or a drawing reads, `framesScope` /
   `pageScope`; releasing it counts only those pages as used), an MCP agent's presence or a stream is on the

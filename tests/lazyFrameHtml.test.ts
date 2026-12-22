@@ -1,3 +1,4 @@
+import { Piscina } from 'piscina'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { ComponentDef } from '../shared/components.ts'
 
@@ -340,6 +341,45 @@ it('restores page tracking when a canvas deletion rolls back', async () => {
   expect(store.isBusy(canvasId)).toBe(true)
   store.evictIdle(HOUR, Date.now() + HOUR * 2)
   expect(store.isLoaded(canvasId)).toBe(false)
+})
+
+it('discards cold worker results after a component replacement or a direct frame edit', async () => {
+  const { canvasId, firstId, secondId } = await bootedCanvas('Cold load')
+  const { blankComponent } = await import('../shared/framePipeline.ts')
+  const def = {
+    ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
+    rev: 1,
+    template: '<button data-doop-part="root">Before</button>',
+  }
+  const defs = [def]
+  store.getCanvas(canvasId)!.components = defs
+  const source = '<doop-use component="cbutton001" id="abc123"></doop-use>'
+  const load = vi.spyOn(persist, 'loadFrameHtml').mockResolvedValue(
+    new Map([
+      [firstId, source],
+      [secondId, source],
+    ]),
+  )
+  const run = vi.spyOn(Piscina.prototype, 'run')
+  try {
+    run.mockImplementationOnce(async () => {
+      defs[0] = { ...def, rev: 2, template: def.template.replace('Before', 'After') }
+      return { view: 'stale component', verified: null }
+    })
+    await store.loadPages(canvasId, [], [firstId])
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(store.getFrame(firstId)!.html).toContain('>After</button>')
+
+    run.mockImplementationOnce(async () => {
+      store.getFrame(secondId)!.html = 'direct edit'
+      return { view: 'stale frame', verified: null }
+    })
+    await store.loadPages(canvasId, [], [secondId])
+    expect(store.getFrame(secondId)!.html).toBe('direct edit')
+  } finally {
+    run.mockRestore()
+    load.mockRestore()
+  }
 })
 
 it('keeps verified references resident across metadata, eviction, definition replacement and rollback', async () => {
