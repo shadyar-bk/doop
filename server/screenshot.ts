@@ -340,10 +340,11 @@ export interface FrameInspection {
 export interface InspectionProblem {
   /** off-frame: past the frame's edge, where the canvas cuts it off; clipped: content cut
    *  off by its own box (overflow hidden, an ellipsis); overlap: two pieces of text or
-   *  controls on top of each other */
-  type: 'off-frame' | 'clipped' | 'overlap'
+   *  controls on top of each other; overflow: a child that sticks out of the box that holds
+   *  it, inside the frame */
+  type: 'off-frame' | 'clipped' | 'overlap' | 'overflow'
   selector: string
-  /** the other element of an overlap */
+  /** the other element of an overlap, or the box an overflow sticks out of */
   other?: string
   text?: string
   rect: { x: number; y: number; width: number; height: number }
@@ -397,10 +398,18 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           'table',
         ])
 
-        function visible(el: Element): el is HTMLElement {
-          if (!(el instanceof HTMLElement)) return false
-          const style = getComputedStyle(el)
-          const rect = el.getBoundingClientRect()
+        /* One synchronous inspection, with no DOM writes between measurements. */
+        const measurements = new Map<Element, { style: CSSStyleDeclaration; rect: DOMRect }>()
+        function measure(el: Element) {
+          const known = measurements.get(el)
+          if (known) return known
+          const box = { style: getComputedStyle(el), rect: el.getBoundingClientRect() }
+          measurements.set(el, box)
+          return box
+        }
+
+        function hasVisibleBox(el: Element): boolean {
+          const { style, rect } = measure(el)
           return (
             style.display !== 'none' &&
             style.visibility !== 'hidden' &&
@@ -409,6 +418,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             rect.height > 1
           )
         }
+
+        const visible = (el: Element): el is HTMLElement => el instanceof HTMLElement && hasVisibleBox(el)
 
         function selectorFor(el: Element): string {
           const doopId = el.getAttribute('data-doop-id')
@@ -467,7 +478,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
 
         const semantic = all
           .filter((el) => semanticTags.has(el.tagName.toLowerCase()) || !!el.getAttribute('role'))
-          .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+          .sort((a, b) => measure(a).rect.top - measure(b).rect.top)
         const candidates: HTMLElement[] = []
         const selected = new Set<HTMLElement>()
         const take = (limit: number, predicate: (el: HTMLElement) => boolean) => {
@@ -525,16 +536,9 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
         /* Layout faults. Text and controls are what a reader notices, so overlaps are
          checked between them only: an element with text of its own, an image or a
          control, never one inside the other. */
-        const problems: Array<{
-          type: 'off-frame' | 'clipped' | 'overlap'
-          selector: string
-          other?: string
-          text?: string
-          rect: { x: number; y: number; width: number; height: number }
-          detail: string
-        }> = []
+        const problems: InspectionProblem[] = []
         let problemCount = 0
-        const report = (problem: (typeof problems)[number]) => {
+        const report = (problem: InspectionProblem) => {
           problemCount++
           if (problems.length < maxProblems) problems.push(problem)
         }
@@ -600,7 +604,7 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
         /* text its own box cuts off; an image a rounded card crops is meant to be */
         const texts = leaves.filter(ownText)
         for (const el of all) {
-          const style = getComputedStyle(el)
+          const { style } = measure(el)
           if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
           if (['auto', 'scroll'].includes(style.overflowX) || ['auto', 'scroll'].includes(style.overflowY)) continue
           const bounds = el.getBoundingClientRect()
@@ -671,9 +675,134 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
           }
         }
 
+        /* A visible child can run past a panel without being clipped or leaving the frame.
+           Check this last so it never displaces the other findings from the bounded list. */
+        const painted = (color: string) =>
+          !!color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$|\/\s*0\)$/.test(color)
+        const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
+        const edged = (style: CSSStyleDeclaration) =>
+          painted(style.backgroundColor) ||
+          style.backgroundImage !== 'none' ||
+          style.boxShadow !== 'none' ||
+          SIDES.some((side) => parseFloat(style[`border${side}Width`]) > 0 && painted(style[`border${side}Color`]))
+        const transformed = (style: CSSStyleDeclaration) =>
+          [style.transform, style.translate, style.rotate, style.scale].some((value) => value !== 'none')
+        const placed = (style: CSSStyleDeclaration) =>
+          ['absolute', 'fixed', 'sticky'].includes(style.position) ||
+          (style.position === 'relative' &&
+            [style.top, style.right, style.bottom, style.left].some((offset) => !!parseFloat(offset))) ||
+          SIDES.some((side) => parseFloat(style[`margin${side}`]) < 0)
+        const boxTags = new Set(['img', 'video', 'canvas', 'iframe', 'button', 'input', 'textarea', 'select'])
+        const contentBox = (el: HTMLElement) => {
+          const { style, rect } = measure(el)
+          const inset = (side: (typeof SIDES)[number]) =>
+            parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`])
+          return {
+            el,
+            left: rect.left + inset('Left'),
+            right: rect.right - inset('Right'),
+            top: rect.top + inset('Top'),
+            bottom: rect.bottom - inset('Bottom'),
+          }
+        }
+        type ContentBox = ReturnType<typeof contentBox>
+        const checkOverflow = (el: Element, ink: DOMRect, holder: ContentBox, verticalTolerance: number) => {
+          if (ink.width <= 0 || ink.height <= 0) return false
+          if (
+            ink.left >= holder.left - 2 &&
+            ink.right <= holder.right + 2 &&
+            ink.top >= holder.top - verticalTolerance &&
+            ink.bottom <= holder.bottom + verticalTolerance
+          )
+            return false
+          const rect = boxOf(ink)
+          if (
+            rect.x < -1 ||
+            rect.y < -1 ||
+            rect.x + rect.width > frameWidth + 1 ||
+            rect.y + rect.height > frameHeight + 1
+          )
+            return false
+          const past = {
+            left: holder.left - ink.left,
+            right: ink.right - holder.right,
+            top: holder.top - ink.top,
+            bottom: ink.bottom - holder.bottom,
+          }
+          /* A knob centred over a track protrudes on both sides by design. */
+          const sides = (
+            [
+              ['left', 'right', 2],
+              ['right', 'left', 2],
+              ['top', 'bottom', verticalTolerance],
+              ['bottom', 'top', verticalTolerance],
+            ] as const
+          )
+            .filter(([side, opposite, tolerance]) => past[side] > tolerance && past[opposite] <= tolerance)
+            .map(([side]) => `${Math.round(past[side])}px past the ${side} edge`)
+          if (!sides.length || !el.checkVisibility({ opacityProperty: true })) return false
+          if (problems.length >= maxProblems) {
+            problemCount++
+            return true
+          }
+          report({
+            type: 'overflow',
+            selector: selectorFor(el),
+            ...(holder.el === el ? {} : { other: selectorFor(holder.el) }),
+            text: el instanceof HTMLElement ? cleanText(el.innerText, 80) : undefined,
+            rect,
+            detail:
+              holder.el === el
+                ? `its text runs ${sides.join(', ')} of its own content box`
+                : `${sides.join(', ')} of the parent content box`,
+          })
+          return true
+        }
+
+        /* In document order, pass the nearest painted container through plain wrappers.
+           Stop at a clip, a scroller, a deliberate offset or an already reported wrapper. */
+        const holders = new Map<Element, ContentBox>()
+        const range = document.createRange()
+        for (const el of all) {
+          const { style, rect } = measure(el)
+          const parent = el.parentElement && holders.get(el.parentElement)
+          const hasEdge = edged(style)
+          if ((!parent && !hasEdge) || transformed(style)) continue
+          const replaced = boxTags.has(el.localName)
+          const positioned = placed(style)
+          if (parent && !positioned && (replaced || hasEdge)) {
+            const tolerance = style.display === 'inline' && !replaced ? Infinity : 2
+            if (checkOverflow(el, rect, parent, tolerance)) continue
+          }
+          if (style.overflowX !== 'visible' || style.overflowY !== 'visible') continue
+          /* A positioned panel can still hold ordinary in-flow children. */
+          const holder = hasEdge && style.display !== 'inline' ? contentBox(el) : positioned ? null : parent
+          if (!holder) continue
+
+          /* A block can fit while a long word inside it does not. Measure only its own
+             text, allowing for a font taller than its line box on tight lines. */
+          let overflow = false
+          for (const node of el.childNodes) {
+            if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue
+            range.selectNodeContents(node)
+            if (checkOverflow(el, range.getBoundingClientRect(), holder, Math.max(2, parseFloat(style.fontSize) / 2))) {
+              overflow = true
+              break
+            }
+          }
+          if (!overflow) holders.set(el, holder)
+        }
+
+        /* Inline SVG icons are outside the HTML outline. Only the outer SVG has a layout box. */
+        for (const icon of document.body.querySelectorAll('svg')) {
+          const holder = icon.parentElement && holders.get(icon.parentElement)
+          if (!holder || icon.ownerSVGElement || !hasVisibleBox(icon)) continue
+          const { style, rect } = measure(icon)
+          if (!placed(style) && !transformed(style)) checkOverflow(icon, rect, holder, 2)
+        }
+
         const elements = candidates.map((el) => {
-          const rect = el.getBoundingClientRect()
-          const style = getComputedStyle(el)
+          const { rect, style } = measure(el)
           const image = el instanceof HTMLImageElement ? cleanText(el.alt || el.getAttribute('aria-label')) : undefined
           return {
             selector: selectorFor(el),
