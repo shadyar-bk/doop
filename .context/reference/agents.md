@@ -230,6 +230,25 @@ page: [INDEX.md](INDEX.md).
   `server/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
   `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.chrome.test.ts`.
+- Checking many frames (`server/frameInspections.ts`, `server/frameSearch.ts`; `inspect_frame` over MCP,
+  `search_frames` over MCP and for the Doop Agent): in place of `frame_id`, MCP's `inspect_frame` takes `frame_ids`
+  (at most 20) or `canvas_id` (every frame of the canvas, or with `page_id` of one page) and answers the totals
+  (`inspected`, `withProblems`, `problemCount`) with only the frames that have problems, each with its `problems`;
+  ids it cannot read are listed in `missing` and frames that failed to render in `failed`, and the rest go on. One
+  call renders at most `MAX_INSPECTED_FRAMES` frames (20, `server/renderLimits.ts`), two pages at a time so the
+  renderer keeps room for other work, and starts none after 30 s (those are answered in `failed` as not inspected);
+  a canvas or page with more answers `total`, `remaining` and `next_after`, which the next call passes as `after`. With `frame_id`, `problems_only: true` leaves out the design summary and
+  the automatic outline (elements asked for with `selectors` stay). The Doop Agent's `inspect_frame` takes one frame
+  (`PARAM_DIFFERENCES` in `agentToolParity.test.ts`). `search_frames` (a shared handler,
+  `server/sharedToolHandlers.ts`) finds a `query` (a text) or a `pattern` (a JavaScript regular expression), case
+  ignored, in the HTML of a canvas's frames, or of one page's with `page_id`. Each frame is read as agents read it
+  (`compactFrameHtml`: instances as `<doop-use>`, without component CSS or the token block), one frame a turn of
+  the event loop and on the call's work budget. It answers `searched`, `matched`, `matchCount` and the frames that
+  match, each with its `count` and its first matches (`limit` a frame, 5 unless given, at most 20; a match has its
+  `index`, the `match` and a `context` of 40 characters either side): at most 50 frames and 100 matches, with a
+  `note` when either was cut. Matching runs in a `vm` context under 250 ms for the whole call, so a pattern that
+  backtracks without end is stopped and the search refused. Tests: `inspectManyFrames.chrome.test.ts`,
+  `frameInspections.test.ts`, `frameSearch.fast.test.ts`, `searchFrames.test.ts`.
 - Fitting a frame to its content (`server/frameFit.ts`, `measureContent` in
   `server/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike

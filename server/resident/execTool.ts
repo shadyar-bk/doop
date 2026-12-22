@@ -20,6 +20,7 @@ const BEFORE_ANSWER = new Set([
   'get_frame_images',
   'inspect_frame',
   'get_frame_html',
+  'search_frames',
   'screenshot_frame',
   'list_frame_versions',
   'get_prototype',

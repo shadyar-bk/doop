@@ -157,7 +157,7 @@ state, **X** reaches outside Doop (a third-party service, the person's connected
 | `set_page_background`  | Sets or clears a page's paper colour                                           | W    |
 | `set_canvas_thumbnail` | Picks the frame that previews the canvas                                       | W    |
 
-### Frames (12)
+### Frames (13)
 
 Frames are HTML documents. A new design is created empty and streamed in a section per call; small changes are
 find-and-replace edits. Agents see a component instance as a short `<doop-use>` tag.
@@ -171,7 +171,8 @@ find-and-replace edits. Agents see a component instance as a short `<doop-use>` 
 | `edit_frame_html`       | Exact find-and-replace that must match once                            | W    |
 | `update_frame`          | Renames, moves, resizes, rotates, locks, or moves it to another page   | W    |
 | `set_frame_approval`    | Marks a frame ready for dev, or back to draft                          | W    |
-| `inspect_frame`         | The rendered page's palette, fonts, element boxes and problems         | R    |
+| `inspect_frame`         | Palette, fonts, element boxes and problems, of one frame or of many    | R    |
+| `search_frames`         | The frames whose HTML holds a text or a pattern, with the matches      | R    |
 | `get_frame_screenshot`  | JPEG of the current design, from the image cache while it is unchanged | R    |
 | `list_frame_versions`   | The frame's design history                                             | R    |
 | `restore_frame_version` | Puts an earlier version back                                           | W    |
