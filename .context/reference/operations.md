@@ -157,7 +157,9 @@ page: [INDEX.md](INDEX.md).
   checked against the engine. Tests: `pgliteUpgrade.server.test.ts`.
 - Postgres migrations and restarts (`initDb` in `server/db/index.ts`): the new process applies every
   pending migration at boot in one transaction. `CREATE INDEX CONCURRENTLY` cannot run in that
-  transaction. Check how long an index build will block writes to a large table. When Postgres
+  transaction. The canvas lists can use `canvas_members_user_canvas_idx` for invitations by user.
+  On large installations, time its build on a recent copy and allow for extra disk space and a
+  pause in membership writes until commit. An app rollback can leave the index in place. When Postgres
   restarts or the network drops, the pool's idle connections fail and the pool emits an `error` for
   each; the server reports it (`db.pool`) and carries on, since the pool opens a new connection for
   the next query. Queries in flight during the restart fail. Tests: `dbPoolErrors.test.ts`,

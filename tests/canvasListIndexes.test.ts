@@ -70,6 +70,9 @@ beforeAll(async () => {
   await client().exec(`
     insert into canvases (id, name, owner_id, created_at, updated_at)
       select 'other-' || n, 'Other', 'person-' || (n % 1000), 1, 1 from generate_series(1, 4000) n;
+    insert into canvas_members (canvas_id, user_id, added_by, added_at)
+      select 'other-' || n, 'guest-' || (n % 1000), 'bo', 1 from generate_series(1, 4000) n;
+    analyze canvas_members;
     analyze canvases`)
 }, 30_000)
 
@@ -81,6 +84,33 @@ describe('the canvas lists', () => {
       'ann-own',
       'invited',
     ])
+  })
+
+  it('deduplicates overlapping grants and removes revoked invitations', async () => {
+    const listed = async () => (await readCanvasesReaching(person('visitor', ['studio']))).map((row) => row.access.id)
+    await db.insert(t.canvasMembers).values(
+      ['invited', 'in-studio'].map((canvasId) => ({
+        canvasId,
+        userId: 'visitor',
+        addedBy: 'bo',
+        addedAt: 2,
+      })),
+    )
+    expect(await listed()).toEqual(['invited', 'in-studio'])
+    await client().exec("delete from canvas_members where user_id = 'visitor'")
+    expect(await listed()).toEqual(['in-studio'])
+  })
+
+  it('looks up sparse invitations by user with the default planner', async () => {
+    logged.length = 0
+    await readCanvasesReaching(person('ann'))
+    const query = logged.find((q) => /from "canvas_members"/.test(q.sql))
+    if (!query) throw new Error('no query read invitations')
+    expect(query.params).toEqual(['ann'])
+    const { rows } = await client().query<{ 'QUERY PLAN': string }>(`explain ${query.sql}`, query.params)
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n')
+    expect(plan).toContain('canvas_members_user_canvas_idx')
+    expect(plan).toMatch(/Index Cond: \(+user_id = /)
   })
 
   it("find a person's canvases by the owner index, invited ones and all", async () => {
