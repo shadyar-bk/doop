@@ -27,6 +27,14 @@ Each one is a merge commit named `Merge upstream PR #N`. Drop a row when upstrea
 
 #992 conflicted with #993 in the `create_component` description in `server/componentTools.ts`. The merge keeps the shortened text from #992 with the boolean-prop sentence from #993.
 
+## Our own branches
+
+Fixes for issues filed on this fork. Each branch starts from `main`, stays on the fork and is merged here with a merge commit, so it can become an upstream pull request unchanged.
+
+| Branch                                  | Issue                                             | What it changes                                            |
+| --------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
+| `fix/components-main-matches-instances` | [#2](https://github.com/shadyar-bk/doop/issues/2) | A component main looks like an instance with default props |
+
 ## Left out
 
 | PR                                                                                                                                                                                                                                                                                                                                 | Reason                                                                   |
