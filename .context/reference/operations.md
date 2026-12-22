@@ -6,6 +6,13 @@ page: [INDEX.md](INDEX.md).
 
 ## Operations
 
+- Production builds (`scripts/precompress.mjs`) keep smaller Brotli and gzip variants of hashed
+  JS and CSS from 16 KiB, excluding frame workers. The server indexes available encodings at
+  startup and varies immutable asset responses by `Accept-Encoding`. Deploy the entire build
+  together and restart the app. Ranges address the selected representation. If a proxy cache
+  generates a plain 416 with the asset's Content-Encoding, bypass that cache for Range requests
+  and forward Range and If-Range to the app. See `staticAssets.test.ts`.
+
 - Server-side renderer (`server/renderBrowser.ts`, used by `server/screenshot.ts`): every headless
   Chromium page (frame images, MCP screenshots, the resident's checks, PDF
   exports, website imports) goes through one gate of `RENDER_CONCURRENCY` pages (default 4;
@@ -52,7 +59,8 @@ page: [INDEX.md](INDEX.md).
   for `/i/`, MCP screenshots, inspection and PDF export): `load` does not cover a face from a
   linked stylesheet (a frame's Google Fonts link), which layout requests only after it, so the
   page is laid out to start those loads and `document.fonts.ready` is awaited, at most 5s, before
-  the capture proceeds with whatever loaded. Tests: `screenshotFonts.chrome.test.ts`.
+  the capture proceeds with whatever loaded. Each check skips stylesheet links with missing or
+  ASCII-whitespace-only URLs, which start no request. Tests: `screenshotFonts.chrome.test.ts`.
   `GET /healthz/renderer` reports the counters (`kills`, `lastOpenedAt`, `failedOpensInARow`,
   queue depth) for an uptime check, with the pool: `browsers` (live), `draining`, `pagesOpen` on
   all of them, `pagesServed` by the live ones, and the newest live browser's `generation` and the
@@ -158,7 +166,9 @@ page: [INDEX.md](INDEX.md).
   checked against the engine. Tests: `pgliteUpgrade.server.test.ts`.
 - Postgres migrations and restarts (`initDb` in `server/db/index.ts`): the new process applies every
   pending migration at boot in one transaction. `CREATE INDEX CONCURRENTLY` cannot run in that
-  transaction. Check how long an index build will block writes to a large table. When Postgres
+  transaction. The canvas lists can use `canvas_members_user_canvas_idx` for invitations by user.
+  On large installations, time its build on a recent copy and allow for extra disk space and a
+  pause in membership writes until commit. An app rollback can leave the index in place. When Postgres
   restarts or the network drops, the pool's idle connections fail and the pool emits an `error` for
   each; the server reports it (`db.pool`) and carries on, since the pool opens a new connection for
   the next query. Queries in flight during the restart fail. Tests: `dbPoolErrors.test.ts`,

@@ -39,6 +39,12 @@ beforeAll(async () => {
       html: '<p>other</p>',
     })
   ).json()
+  const base = `/api/canvases/${canvas.id}`
+  const tokens = [{ name: '--color-bg', type: 'color', value: '#fff', themes: { dark: '#111' } }]
+  expect((await owner.post(`${base}/tokens`, { tokens })).status).toBe(200)
+  for (const markdown of ['First', 'Second', '']) {
+    expect((await owner.put(`${base}/guidelines/brand`, { markdown, title: 'Brand' })).status).toBe(200)
+  }
   await first.stop({ keepData: true })
   server = await startServer(env, first.dataDir)
   owner = new Client(server)
@@ -111,6 +117,76 @@ const framesOf = (frames: readonly WireFrame[]) => Object.fromEntries(frames.map
 async function pagesInMemory(): Promise<number> {
   return ((await (await fetch(`${server.base}/healthz/store`)).json()) as { pages: number }).pages
 }
+
+it('keeps empty token exports and missing history empty', async () => {
+  const empty = await (await owner.post('/api/canvases', { name: 'Empty' })).json()
+  const base = `/api/canvases/${empty.id}`
+  for (const [query, mime, body] of [
+    ['/tokens', 'application/json', '[]'],
+    ['/tokens?format=css', 'text/css', ''],
+    ['/tokens?format=tailwind', 'text/css', ''],
+    ['/tokens?format=md', 'text/markdown', ''],
+    ['/guidelines/brand/history', 'application/json', '[]'],
+  ] as const) {
+    const response = await owner.get(base + query)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain(mime)
+    expect(await response.text()).toBe(body)
+  }
+})
+
+it('exports themed tokens after restart without loading any page HTML', async () => {
+  await expect.poll(pagesInMemory, { timeout: 10_000 }).toBe(0)
+  const url = `/api/canvases/${canvas.id}/tokens`
+  const tokens = await owner.get(url)
+  expect(tokens.headers.get('content-type')).toContain('application/json')
+  expect(await tokens.json()).toMatchObject([{ name: '--color-bg', themes: { dark: '#111' } }])
+  expect(await pagesInMemory()).toBe(0)
+  for (const format of ['css', 'tailwind', 'md']) {
+    const response = await owner.get(`${url}?format=${format}`)
+    expect(response.headers.get('content-type')).toContain(format === 'md' ? 'text/markdown' : 'text/css')
+    expect(await response.text()).toContain('#111')
+    expect(await pagesInMemory()).toBe(0)
+  }
+}, 20_000)
+
+it('reads guideline versions including deletion without loading any page HTML', async () => {
+  await expect.poll(pagesInMemory, { timeout: 10_000 }).toBe(0)
+  const history = await owner.get(`/api/canvases/${canvas.id}/guidelines/Brand/history`)
+  expect(await history.json()).toEqual(
+    ['', 'Second', 'First'].map((markdown) => ({
+      markdown,
+      savedAt: expect.any(Number),
+      savedBy: 'Page Owner',
+    })),
+  )
+  expect(await pagesInMemory()).toBe(0)
+}, 20_000)
+
+it('preserves access checks and releases content holds alongside a full load', async () => {
+  const base = `/api/canvases/${canvas.id}`
+  const visitor = await new Client(server).signUp('pages-visitor@test.dev', 'Visitor')
+  await expect.poll(pagesInMemory, { timeout: 10_000 }).toBe(0)
+  const routes = ['/tokens', '/guidelines/Brand/history']
+  for (const route of routes) {
+    expect((await visitor.get(base + route)).status).toBe(403)
+    expect((await owner.get('/api/canvases/missing' + route)).status).toBe(404)
+  }
+  expect(await pagesInMemory()).toBe(0)
+  const [whole, tokens, history] = await Promise.all(
+    ['', ...routes].map(async (route) => {
+      const response = await owner.get(base + route)
+      expect(response.status).toBe(200)
+      return response.json()
+    }),
+  )
+  expect(whole.frames).toHaveLength(2)
+  expect(tokens).toHaveLength(1)
+  expect(history).toHaveLength(3)
+  expect(await pagesInMemory()).toBe(2)
+  const stats = await (await fetch(`${server.base}/healthz/store`)).json()
+  expect(stats.held).toBe(0)
+}, 20_000)
 
 it('loads only the pages requested by a matching canvas route', async () => {
   const base = `/api/canvases/${canvas.id}`

@@ -1,9 +1,11 @@
-# One-command self-host: `docker compose up` → http://localhost:4400
-# Set BETTER_AUTH_SECRET (any long random string) before running in earnest:
-#   BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d
+# Upgrading? Back up and migrate uploads first. See docs/compose-upgrade.md.
+# Fresh installs: save BETTER_AUTH_SECRET in your secret manager and supply it
+# on every start. Then `docker compose up` serves http://localhost:4400.
 services:
   doop:
     build: .
+    volumes:
+      - doop-data:/app/data
     ports:
       - '4400:4400'
     environment:
@@ -45,3 +47,4 @@ services:
 
 volumes:
   doop-pg:
+  doop-data:

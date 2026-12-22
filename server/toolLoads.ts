@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { isActorCanvas } from './actorCanvasRegistry.ts'
 import { hasGuardedEdit } from './agentPropertyEdits.ts'
 import { isCompactCanvasView } from './canvasOverview.ts'
 import { settleForRead } from './propagation.ts'
@@ -39,11 +40,13 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   const canvasIds = [...named.canvasIds]
   // A preview chooses one bounded slice after access has been checked.
   const preview = tool === 'get_tokens' && !!args && typeof args === 'object' && 'impact_of' in args
-  // Inspections and guarded changes only use the target document.
-  // Ordinary instance updates still need the whole canvas.
   const input = args as Record<string, unknown> | undefined
   const indexOnly = tool === 'get_canvas' && isCompactCanvasView(input?.view)
+  // Compact reads use one document plus the canvas definitions. Keep the broader
+  // load for expansion and for ordinary reads from actor-backed canvases.
+  const compact = tool === 'get_frame' && !input?.expand_components && !canvasIds.some(isActorCanvas)
   const targeted =
+    compact ||
     (tool === 'get_frame' && !!input?.inspect_instances) ||
     (tool === 'update_instances' && hasGuardedEdit(input?.instances))
   const scope = indexOnly

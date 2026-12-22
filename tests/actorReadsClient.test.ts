@@ -829,6 +829,130 @@ it('paces automatic reads behind starting iframes without blocking a selection o
   }
 })
 
+it.each(['quiet', 'stream', 'short prefix'])('keeps useful viewport reads during updates (%s)', async (mode) => {
+  const session = openEditorSession('c1')
+  const actor = { name: 'Ada', kind: 'agent' as const, color: '#111' }
+  held.clear()
+  for (let i = 0; i < 12; i++) held.set('f' + i, frame('f' + i, 'p1', '<p>stable</p>'))
+  useStore.setState({ selectedId: null, selectedIds: [] })
+  const requests: string[][] = []
+  const aborted: string[][] = []
+  let finished = false
+  vi.stubGlobal('fetch', async (url: string, { signal }: RequestInit) => {
+    const ids = new URL(url, 'https://example.org').searchParams.getAll('frameId')
+    requests.push(ids)
+    const prefix = mode === 'short prefix' && requests.length === 1 ? ids.slice(0, 1) : ids
+    const views = prefix.map((frameId) => ({
+      frameId,
+      updatedAt: 1,
+      rendered: 0,
+      ...(frameId === 'f0' && !finished
+        ? { kind: 'fallback', streaming: true, html: '<p>partial</p>' }
+        : { kind: 'expanded', html: frameId === 'f0' ? '<p>final</p>' : '<p>stable</p>' }),
+    }))
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 150)
+      signal!.addEventListener(
+        'abort',
+        () => {
+          aborted.push(ids)
+          clearTimeout(timer)
+          reject(signal!.reason)
+        },
+        { once: true },
+      )
+    })
+    return Response.json({ version: 1, views })
+  })
+  try {
+    vi.useFakeTimers()
+    const opening = paged()
+    await vi.advanceTimersByTimeAsync(20)
+    await opening
+    roomSays({ type: 'frame:streaming', frameId: 'f0', active: true, actor })
+    for (let step = 1; step <= 10; step++) {
+      await vi.advanceTimersByTimeAsync(80)
+      if (mode !== 'quiet') roomSays({ type: 'frame:updated', frame: meta(held.get('f0')!), actor })
+      if (step === 3) {
+        expect(aborted).not.toContain(requests[0])
+        expect(requests[0]).toHaveLength(12)
+        if (mode === 'short prefix') expect(requests[1]![0]).not.toBe('f0')
+        else expect(htmlOf('f11')).toBe('<p>stable</p>')
+      }
+      if (mode !== 'quiet') expect(htmlOf('f0')).not.toBe('<p>partial</p>')
+    }
+    for (let i = 1; i < 12; i++) {
+      expect(htmlOf('f' + i)).toBe('<p>stable</p>')
+      expect(
+        requests
+          .slice(mode === 'short prefix' ? 1 : 0)
+          .flat()
+          .filter((id) => id === 'f' + i),
+      ).toHaveLength(1)
+    }
+    finished = true
+    roomSays({ type: 'frame:streaming', frameId: 'f0', active: false, actor })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(htmlOf('f0')).toBe('<p>final</p>')
+    expect(frameHtmlReady(useStore.getState(), 'f0')).toBe(true)
+  } finally {
+    disconnect()
+    vi.useRealTimers()
+    session.dispose()
+  }
+})
+
+it.each(['direct', 'server fallback', 'switch page'])(
+  'ignores a deleted frame during a retained read (%s)',
+  async (mode) => {
+    const session = openEditorSession('c1')
+    const actor = { name: 'Ada', kind: 'agent' as const, color: '#111' }
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const requests: string[][] = []
+    let pending: AbortSignal | undefined
+    vi.stubGlobal('fetch', async (url: string, { signal }: RequestInit) => {
+      const query = new URL(url, 'https://example.org').searchParams
+      const ids = query.getAll('frameId')
+      requests.push(ids)
+      if (mode === 'server fallback' && query.get('renderer') === 'worker')
+        return Response.json({ version: 1, views: ids.map((frameId) => ({ frameId, kind: 'source', source: 'ref' })) })
+      if (ids.includes('a')) {
+        pending = signal!
+        await blocked
+      }
+      return Response.json({
+        version: 1,
+        views: ids.map((frameId) =>
+          frameId === 'a'
+            ? { frameId, kind: 'missing' }
+            : { frameId, kind: 'expanded', updatedAt: 1, rendered: 0, html: '<p>ready</p>' },
+        ),
+      })
+    })
+    try {
+      await paged()
+      await until(() => pending)
+      roomSays({ type: 'frame:deleted', frameId: 'a', actor })
+      if (mode === 'switch page') {
+        useStore.getState().setActivePage('p2')
+        await until(() => pending?.aborted)
+      }
+      release()
+      await until(() => htmlOf(mode === 'switch page' ? 'c' : 'b') || room?.readyState === 3)
+      expect(room?.readyState).toBe(1)
+      expect(htmlOf('a')).toBeUndefined()
+      expect(htmlOf('b')).toBe(mode === 'switch page' ? '' : '<p>ready</p>')
+      expect(requests.filter((ids) => ids.includes('b'))).toHaveLength(mode === 'server fallback' ? 2 : 1)
+    } finally {
+      release()
+      session.dispose()
+    }
+  },
+)
+
 it('cancels a stale viewport response and keeps a stream snapshot read-only until its final document', async () => {
   const session = openEditorSession('c1')
   const agent = { name: 'agent', kind: 'agent' as const, color: '#111' }

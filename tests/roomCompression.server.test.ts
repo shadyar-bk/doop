@@ -150,3 +150,45 @@ it('delivers the repaired streaming prefix until the final chunk arrives', async
   expect(full.kind).toBe('composed')
   expect(full.html).toContain('<p>End</p>')
 })
+
+it('keeps shared UTF-8 updates as text across different compression settings', async () => {
+  const sockets: WebSocket[] = []
+  try {
+    for (const perMessageDeflate of [false, true, false]) {
+      const ws = new WebSocket(`ws://localhost:${server.port}/ws`, {
+        perMessageDeflate,
+        headers: { Cookie: owner.header() },
+      })
+      sockets.push(ws)
+      await once(ws, 'open')
+      const init = once(ws, 'message')
+      ws.send(
+        JSON.stringify({
+          type: 'join',
+          canvasId,
+          clientId: 'reader-' + sockets.length,
+          name: 'Reader',
+          kind: 'user',
+          composesFrames: true,
+        }),
+      )
+      expect(JSON.parse(String((await init)[0])).type).toBe('init')
+      expect(ws.extensions).toBe(perMessageDeflate ? 'permessage-deflate' : '')
+    }
+    const received = sockets.map(
+      (ws) =>
+        new Promise<{ html: string; binary: boolean }>((resolve) => {
+          ws.on('message', (data, binary) => {
+            const msg = JSON.parse(String(data))
+            if (msg.type === 'frame:updated' && msg.frame.id === frame.id) resolve({ html: msg.frame.html, binary })
+          })
+        }),
+    )
+    const html = '<p>' + 'مرحبا 🌍'.repeat(1000) + '</p>'
+    const saved = await (await owner.patch('/api/frames/' + frame.id, { html })).json()
+    expect(saved.html).toContain('مرحبا')
+    for (const result of await Promise.all(received)) expect(result).toEqual({ html: saved.html, binary: false })
+  } finally {
+    for (const ws of sockets) ws.close()
+  }
+})

@@ -18,7 +18,7 @@ export function mountDesignRoutes(app: express.Express): void {
   /* upsert a named design doc; empty markdown deletes it (same permission
      model as rename: any signed-in user with access) */
   /* doc history, newest first — '' markdown rows mark deletions */
-  app.get('/api/canvases/:id/guidelines/:name/history', loadCanvas, async (req, res) => {
+  app.get('/api/canvases/:id/guidelines/:name/history', loadCanvasContent, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
     const rows = await persist.listGuidelineVersions(req.params.id, req.params.name.toLowerCase())
     res.json(rows.map((v) => ({ markdown: v.markdown, savedAt: v.savedAt, savedBy: v.savedBy })))
@@ -26,7 +26,7 @@ export function mountDesignRoutes(app: express.Express): void {
 
   /* design tokens (shared/designTokens.ts): the canvas's CSS custom properties.
      `?format=css|tailwind|md` exports them for a codebase; the default is JSON. */
-  app.get('/api/canvases/:id/tokens', loadCanvas, async (req, res) => {
+  app.get('/api/canvases/:id/tokens', loadCanvasContent, async (req, res) => {
     if (!(await requireCanvas(req, res, req.params.id, 'view'))) return
     const tokens = store.getTokens(req.params.id)
     const themes = store.getTokenThemes(req.params.id)

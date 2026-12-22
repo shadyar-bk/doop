@@ -2,8 +2,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { withSettleMarker } from '../server/quickScreenshot.ts'
 import { settleFonts } from '../server/renderFonts.ts'
-import { findBrowserPath, openIsolatedPage, renderFrame } from '../server/screenshot.ts'
+import { findBrowserPath, measureContent, openIsolatedPage, renderFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -75,16 +76,64 @@ const frame = (head: string): Frame => ({
 
 const inlineFace = (delay: number): Frame =>
   frame(`<style>@font-face{${FACE.replace('{delay}', String(delay))}}</style>`)
-const linkedFace = (fontDelay: number): Frame =>
-  frame(`<link rel="stylesheet" href="/a/face.css?font-delay=${fontDelay}">`)
-
 describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
+  it.each(['', 'href=""', 'href=" \t\n\r\f "'])(
+    'ignores a blank stylesheet URL (%s) even with a base',
+    async (attr) => {
+      const { page, close } = await openIsolatedPage()
+      try {
+        const head = `<base href="${origin}/"><link rel="stylesheet" ${attr}>`
+        await page.setContent(frame(head).html)
+        expect(await settleFonts(page.mainFrame(), 300)).toBe('loaded')
+      } finally {
+        await close()
+      }
+    },
+  )
+
+  it('captures and fits the same text with an empty link as without it', async () => {
+    const blank = frame('<link rel="stylesheet" href="">')
+    const control = frame('')
+    expect((await renderFrame(blank)).equals(await renderFrame(control))).toBe(true)
+    const measure = (input: Frame) => measureContent(input, (probe) => probe.height(input.width, input.height))
+    expect(await measure(blank)).toEqual(await measure(control))
+  }, 30_000)
+
+  it('runs the serialized quick marker without waiting out a blank link', async () => {
+    const { page, close } = await openIsolatedPage()
+    try {
+      await page.setContent(withSettleMarker(frame('<link rel="stylesheet" href="">').html, false, 0))
+      await page.waitForSelector('html[data-doop-render-settled]', { timeout: 2000 })
+    } finally {
+      await close()
+    }
+  })
+
+  it('waits for a real stylesheet assigned between checks', async () => {
+    const { page, close } = await openIsolatedPage()
+    try {
+      await page.setContent(frame(`<base href="${origin}/"><link rel="stylesheet" href="">`).html)
+      expect(await settleFonts(page.mainFrame(), 300)).toBe('loaded')
+      await page.$eval('link', (link) => link.setAttribute('href', '/a/face.css?delay=300&font-delay=150'))
+      expect(await settleFonts(page.mainFrame())).toBe('loaded')
+      expect(
+        await page.evaluate(() =>
+          Array.from(document.fonts).some((face) => face.family === 'Probe' && face.status === 'loaded'),
+        ),
+      ).toBe(true)
+    } finally {
+      await close()
+    }
+  })
+
   it('captures a face from a linked stylesheet whose file arrives after load', async () => {
     const withFont = await renderFrame(inlineFace(0))
     const fallback = await renderFrame(frame('<style>@font-face{font-family:Probe;src:url(/a/none.woff2)}</style>'))
     expect(withFont.equals(fallback)).toBe(false)
 
-    const late = await renderFrame(linkedFace(1500))
+    const late = await renderFrame(
+      frame('<link rel="stylesheet" href=""><link rel="stylesheet" href="/a/face.css?font-delay=1500">'),
+    )
     expect(late.equals(withFont)).toBe(true)
   }, 60_000)
 

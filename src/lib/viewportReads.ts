@@ -20,7 +20,7 @@ function protectedIds() {
   return ids
 }
 
-type Request = { ids: string[]; controller: AbortController }
+type Request = { ids: string[]; current: Set<string>; controller: AbortController }
 
 const BATCH_SIZE = 12
 // Hundreds of unfinished iframe loads can block even the next page's documents.
@@ -37,6 +37,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
   const renderer = new FrameRenderer()
   const snapshots = new Set<string>()
   let flight: Request | undefined
+  let retryFirst: string[] = []
   let stopped = false
   let misses = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -56,7 +57,9 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     for (const id of ids) {
       snapshots.delete(id)
       pendingFrames[id] = true
-      if (flight?.ids.includes(id)) cancel()
+      // A stream can advance without changing its stamps. Discard its result
+      // even then, but let the worker finish the other documents.
+      if (flight?.current.delete(id) && !flight.current.size) cancel()
     }
     useStore.setState({ pendingFrames })
     schedule()
@@ -109,14 +112,19 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
       useStore.setState({ canvas: { ...canvas, frames }, pendingFrames })
     }
     if (flight) {
-      if (flight.ids.some((id) => keep.has(id))) return
+      for (const id of flight.current) if (keep.has(id)) return
       cancel()
     }
-    const ids = (priority ?? [...keep])
+    const wanted = priority ?? [...keep]
+    const ordered = retryFirst.length
+      ? [...new Set([...retryFirst.filter((id) => keep.has(id) && (!priority || priority.includes(id))), ...wanted])]
+      : wanted
+    retryFirst = []
+    const ids = ordered
       .filter((id) => state.pendingFrames[id] && !snapshots.has(id) && !hasLocalEdit(id) && !protectedFrames.has(id))
       .slice(0, BATCH_SIZE)
     if (!ids.length) return
-    const request = { ids, controller: new AbortController() }
+    const request = { ids, current: new Set(ids), controller: new AbortController() }
     flight = request
     void load(request)
   }
@@ -126,19 +134,25 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     const deadline = setTimeout(() => controller.abort(), 15_000)
     try {
       const defs = useStore.getState().canvas?.components ?? empty
-      const views = await readWindow(canvasId, ids, defs, renderer, controller.signal)
+      const views = await readWindow(canvasId, ids, defs, renderer, controller.signal, request.current)
       if (flight !== request) return
       controller.signal.throwIfAborted()
       const { canvas, pendingFrames: waiting, streams } = useStore.getState()
       if (!canvas || canvas.id !== canvasId) return
       const byId = new Map(views.map((v) => [v.frameId, v]))
+      // A byte-limited response can stop after a stale prefix. Give the
+      // omitted neighbors a turn before asking for the stream again.
+      if (request.current.size < ids.length && byId.size < request.current.size)
+        retryFirst = ids.filter((id) => request.current.has(id) && !byId.has(id))
+      if (!byId.size) return
       const protectedFrames = protectedIds()
       const pendingFrames = { ...waiting }
       let accepted = false
       const frames = canvas.frames.map((frame) => {
         const { id } = frame
         const view = byId.get(id)
-        if (!view || !pendingFrames[id] || protectedFrames.has(id) || hasLocalEdit(id)) return frame
+        if (!view || !request.current.has(id) || !pendingFrames[id] || protectedFrames.has(id) || hasLocalEdit(id))
+          return frame
         if (frame.updatedAt !== view.updatedAt || (frame.rendered ?? 0) !== view.rendered) return frame
         if (view.kind === 'fallback') {
           // A restarted server can know about an unfinished actor stream
@@ -197,6 +211,7 @@ export function startViewportReads(canvasId: string, demand: Demand, failed: () 
     },
     forget(id: string) {
       snapshots.delete(id)
+      if (flight?.current.delete(id) && !flight.current.size) cancel()
     },
     roomFrame(frame: WireFrame, own: boolean) {
       // The receipt carries the full frame. Keep the pre-command version

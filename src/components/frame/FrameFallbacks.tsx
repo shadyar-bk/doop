@@ -1,3 +1,4 @@
+import { isFrameSelected } from '../../lib/frameSelection'
 import type { Frame } from '../../../shared/types'
 import { useStore } from '../../lib/store'
 import { cn } from '../../lib/utils'
@@ -15,7 +16,7 @@ const COUNTER_SCALE = '[transform:scale(min(calc(1/var(--zoom,1)),2.4))]'
  *  shows where the frame sits. It takes no pointer events: there is nothing
  *  to drag, and the eye in the Layers panel is the way back. */
 export function HiddenFrameView({ frame, stack }: { frame: Frame; stack?: number }) {
-  const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  const selected = useStore((s) => isFrameSelected(s.selectedIds, frame.id))
   if (!selected) return null
   return (
     <div

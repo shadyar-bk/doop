@@ -1,3 +1,4 @@
+import { isFrameSelected } from '../lib/frameSelection'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -39,7 +40,7 @@ export const FrameView = memo(function FrameView({
 }) {
   const surfaceRef = useRef<HTMLDivElement>(null)
   const elementMove = useElementMove(frame, layoutZoom)
-  const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  const selected = useStore((s) => isFrameSelected(s.selectedIds, frame.id))
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */

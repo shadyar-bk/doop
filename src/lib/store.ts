@@ -997,7 +997,8 @@ export const useStore = create<State>((set, get) => ({
     const state = get()
     const frame = state.canvas?.frames.find((f) => f.id === ids[ids.length - 1])
     if (frame && state.canvas) state.setActivePage(framePageId(state.canvas, frame))
-    set((s) => frameSelection(s, ids, opts))
+    // A caller may reuse its array. Published selections are indexed by identity.
+    set((s) => frameSelection(s, ids.slice(), opts))
   },
   setTool: (tool) => set((s) => (toolAllowed(tool, roleOf(s)) ? { tool } : {})),
   setRole: (role, approver) =>

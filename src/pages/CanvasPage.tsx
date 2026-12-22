@@ -9,7 +9,7 @@ import { useCanvasDocumentTitle } from '../lib/canvasDocumentTitle'
 import { takeSideButtons } from '../lib/sideButtons'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT } from '../lib/keys'
 import { setActionHost, type ActionHost } from '../lib/actions/registry'
-import { presentStartFrame } from '../lib/present'
+import { canPresentFrame, presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
 import { api, createCanvasBeside, errorMessage } from '../lib/api'
@@ -282,7 +282,7 @@ export function CanvasPage({
   )
   /* Play starts on the selected frame, or on the page's flow start; the page
      holds only whether there is one, and the press works out which */
-  const canPresent = useStore((s) => !!presentStartFrame(s.canvas, s.selectedId, s.activePageId))
+  const canPresent = useStore((s) => canPresentFrame(s.canvas, s.selectedId, s.activePageId))
   /* one label for the bar's Play button and the phone sheet's Present row */
   const presentLabel = selectedId
     ? t('canvas.presentFromFrame')

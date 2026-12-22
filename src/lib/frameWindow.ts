@@ -55,11 +55,14 @@ export async function readWindow(
   definitions: readonly WireComponentDef[],
   renderer: FrameRenderer,
   signal: AbortSignal,
+  current?: ReadonlySet<string>,
 ) {
   const views = await fetchBatch(canvasId, ids, signal)
   signal.throwIfAborted()
   const inputs = views.flatMap((v) =>
-    v.kind === 'source' && v.digest ? [{ frameId: v.frameId, source: v.source, digest: v.digest }] : [],
+    v.kind === 'source' && v.digest && (!current || current.has(v.frameId))
+      ? [{ frameId: v.frameId, source: v.source, digest: v.digest }]
+      : [],
   )
   let reason: WorkerFallback = 'worker-unverified'
   const results = await renderer.render(inputs, definitions, signal, (why) => {
@@ -67,13 +70,18 @@ export async function readWindow(
   })
   signal.throwIfAborted()
   const rendered = new Map(inputs.map((v, i) => [v.frameId, results[i]]))
-  const missed = views.filter((v) => v.kind === 'source' && rendered.get(v.frameId) == null).map((v) => v.frameId)
+  const missed = views
+    .filter((v) => v.kind === 'source' && (!current || current.has(v.frameId)) && rendered.get(v.frameId) == null)
+    .map((v) => v.frameId)
   // An expanded answer can be shorter than a page of sources. Only retry
   // unverified entries, and only advance as far as the matching prefix.
   const fallback = missed.length ? await fetchBatch(canvasId, missed, signal, reason) : []
   const canonical = new Map(fallback.map((view) => [view.frameId, view]))
   const read = []
   for (const view of views) {
+    // Keep validating the wire order, but a deletion or update while either
+    // fetch was pending can make even a missing record irrelevant.
+    if (current && !current.has(view.frameId)) continue
     if (view.kind === 'source') {
       const html = rendered.get(view.frameId)
       if (html != null) {

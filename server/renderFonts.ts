@@ -27,7 +27,9 @@ export type FontSettlement = 'loaded' | 'timed out'
 export async function settleFontsInPage(deadlineMs: number, rounds: number): Promise<FontSettlement> {
   const deadline = new Promise<'timed out'>((resolve) => setTimeout(() => resolve('timed out'), deadlineMs))
   const pendingSheets = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]'))
-    .filter((link) => !link.sheet && !link.disabled)
+    /* An empty href can resolve to the base URL but starts no request and
+       fires neither event. Read the raw attribute anew on every check. */
+    .filter((link) => !link.sheet && !link.disabled && /[^\t\n\f\r ]/.test(link.getAttribute('href') ?? ''))
     .map(
       (link) =>
         new Promise<void>((resolve) => {

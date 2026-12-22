@@ -8,7 +8,7 @@ import * as imageSearch from '../../imageSearch.ts'
 import * as imageGen from '../../imageGen.ts'
 import * as backgrounds from '../../backgrounds.ts'
 import { text, err } from '../responses.ts'
-import { searches, generations } from '../rateLimits.ts'
+import { takeToolSlot } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerImageTools(server: McpServer, ctx: ToolContext): void {
@@ -29,7 +29,8 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
     },
     async ({ prompt, aspect, quality, canvas_id, agent_name }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
-      if (!generations.take(ownerId ?? agent_name)) return err('image generation rate limit — wait a minute')
+      const refusal = takeToolSlot('generation', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })
         const asset = await assets.createAsset(image.buf, { canvasId: canvas_id, ownerId, uploadedBy: agent_name })
@@ -91,7 +92,8 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
         return err(
           'photo search is not configured on this server (PEXELS_API_KEY is not set) — draw the visual as inline SVG/CSS instead, or ask your human for an image to upload',
         )
-      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
+      const refusal = takeToolSlot('search', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const photos = await imageSearch.searchPhotos(query, { orientation, count })
         if (photos.length === 0)
@@ -217,7 +219,8 @@ export function registerImageTools(server: McpServer, ctx: ToolContext): void {
       },
     },
     async ({ query, count, canvas_id, agent_name }) => {
-      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
+      const refusal = takeToolSlot('search', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const { brands, vector } = await imageSearch.lookupLogos(query, count)
         if (brands.length === 0 && vector.length === 0)

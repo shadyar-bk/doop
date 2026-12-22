@@ -55,7 +55,8 @@ it.each(cases)(
       }
       await client.exec(`
         INSERT INTO local_agent_preferences (user_id, enabled, model) VALUES ('existing', true, 'default');
-        INSERT INTO canvases(id, name, created_at, updated_at) VALUES ('canvas', 'My canvas', 1, 1)
+        INSERT INTO canvases(id, name, created_at, updated_at) VALUES ('canvas', 'My canvas', 1, 1);
+        INSERT INTO canvas_members(canvas_id, user_id, added_by, added_at) VALUES ('canvas', 'visitor', 'existing', 1)
       `)
       // Another 0088 introduced visitor tracking and expired old tickets but had no pins.
       if (version === '0088')
@@ -94,6 +95,12 @@ it.each(cases)(
       for (let run = 0; run < 2; run++) {
         await upgradeLegacyJournal(db as unknown as Db, migrationsFolder)
         await migrate(db, { migrationsFolder })
+        const memberships = await client.query("SELECT canvas_id FROM canvas_members WHERE user_id = 'visitor'")
+        expect(memberships.rows).toEqual([{ canvas_id: 'canvas' }])
+        const index = await client.query(
+          "SELECT to_regclass('public.canvas_members_user_canvas_idx') IS NOT NULL AS present",
+        )
+        expect(index.rows).toEqual([{ present: true }])
         if (hasActors) {
           const queued = await client.query(
             'SELECT id, pending_actor_revoke FROM canvases WHERE pending_actor_revoke IS NOT NULL ORDER BY id',

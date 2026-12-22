@@ -151,6 +151,121 @@ it('answers compact canvas reads without loading any frame HTML, even for previe
   }
 })
 
+it('reads the same compact frame cold and warm without loading its siblings', async () => {
+  const { buildMcpServer } = await import('../server/mcp.ts')
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const { firstId, secondId, canvasId } = await bootedCanvas('Source')
+  store.evictIdle(HOUR / 2, Date.now() + HOUR)
+  expect(store.canvasIfLoaded(canvasId)).toBeUndefined()
+  const server = buildMcpServer('Owner', 'owner')
+  const client = new Client({ name: 'source-test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await server.connect(b)
+  await client.connect(a)
+  try {
+    const read = (expand_components?: boolean) =>
+      client.callTool({ name: 'get_frame', arguments: { frame_id: firstId, expand_components } })
+    const cold = await read()
+    expect(cold.isError).toBeFalsy()
+    expect(JSON.stringify(cold.content)).toContain('<p>first</p>')
+    expect(htmlLoaded(store.getFrame(firstId)!)).toBe(true)
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+    expect((await read(false)).content).toEqual(cold.content)
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+    expect((await read(true)).isError).toBeFalsy()
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(true)
+  } finally {
+    await client.close()
+    await server.close()
+  }
+})
+
+it('releases a failed compact read and holds just the requested frame on retry', async () => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { canvasId, onHome, onSecond } = await bootedPages('Retry')
+  const read = (run: () => void) => withArgsCanvases({ frame_id: onHome.id }, run, 'get_frame')
+  const interrupted = vi.spyOn(persist, 'loadFrameHtml').mockRejectedValueOnce(Error('hydration failed'))
+  try {
+    await expect(read(() => expect.fail('handler ran'))).rejects.toThrow('hydration failed')
+    expect(store.isBusy(canvasId)).toBe(false)
+  } finally {
+    interrupted.mockRestore()
+  }
+  await expect(
+    read(() => {
+      throw Error('interrupted')
+    }),
+  ).rejects.toThrow('interrupted')
+  store.evictIdle(HOUR / 2, Date.now() + HOUR)
+  expect(store.canvasIfLoaded(canvasId)).toBeUndefined()
+  await store.loadPages(canvasId, [], [onSecond.id])
+  expect(htmlLoaded(store.getFrame(onSecond.id)!)).toBe(true)
+  await read(() => {
+    store.evictIdle(HOUR / 2, Date.now() + HOUR)
+    expect(store.getFrame(onHome.id)!.html).toBe('<p>home</p>')
+    expect(htmlLoaded(store.getFrame(onSecond.id)!)).toBe(false)
+  })
+})
+
+it.each(['edit', 'delete'])('does not undo a concurrent %s during compact hydration', async (change) => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { firstId, secondId } = await bootedCanvas('Concurrent')
+  const original = persist.loadFrameHtml
+  const load = vi.spyOn(persist, 'loadFrameHtml').mockImplementationOnce(async (ids) => {
+    const stored = await original(ids)
+    if (change === 'edit') store.getFrame(firstId)!.html = '<p>edited</p>'
+    else store.deleteFrame(firstId)
+    return stored
+  })
+  try {
+    const reading = withArgsCanvases({ frame_id: firstId }, () => store.getFrame(firstId)?.html, 'get_frame')
+    expect(await reading).toBe(change === 'edit' ? '<p>edited</p>' : undefined)
+    expect(htmlLoaded(store.getFrame(secondId)!)).toBe(false)
+    expect(load).toHaveBeenCalledWith([firstId])
+  } finally {
+    load.mockRestore()
+  }
+})
+
+it('wakes a compact reference from a retained revision without reading the main on another page', async () => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { blankComponent, bumpRevision } = await import('../shared/framePipeline.ts')
+  const { compactFrameHtml } = await import('../server/componentActions.ts')
+  const { canvasId, onHome, main } = await bootedPages('Retained')
+  const previous = {
+    ...blankComponent(() => 'cbutton001', { name: 'Button', by: 'Ada', now: 1 }),
+    mainFrameId: main.id,
+    rev: 1,
+    template: '<button>Buy</button>',
+  }
+  store.evictIdle(HOUR / 2, Date.now() + HOUR)
+  await store.open(canvasId)
+  const next = bumpRevision(previous, 'Ada')
+  store.getCanvas(canvasId)!.components = [{ ...next, template: '', history: [] }]
+  const source = '<doop-use component="cbutton001" id="abc123"></doop-use>'
+  const load = vi.spyOn(persist, 'loadFrameHtml').mockResolvedValueOnce(new Map([[onHome.id, source]]))
+  const revisions = vi
+    .spyOn(persist, 'readComponentRevisions')
+    .mockResolvedValueOnce(new Map([[previous.id, next.history]]))
+  try {
+    await withArgsCanvases(
+      { frame_id: onHome.id },
+      () => {
+        const target = store.getFrame(onHome.id)!
+        expect(target.html).toContain('Buy')
+        expect(compactFrameHtml(target)).toContain('abc123')
+        expect(htmlLoaded(store.getFrame(main.id)!)).toBe(false)
+        expect(revisions).toHaveBeenCalledWith(canvasId)
+      },
+      'get_frame',
+    )
+  } finally {
+    revisions.mockRestore()
+    load.mockRestore()
+  }
+})
+
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {
   const { withArgsCanvases } = await import('../server/toolLoads.ts')
   const { canvasId, firstId, secondId } = await bootedCanvas('Token previews')

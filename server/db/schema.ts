@@ -275,7 +275,10 @@ export const canvasMembers = pgTable(
     addedBy: text('added_by').notNull(),
     addedAt: bigint('added_at', { mode: 'number' }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.canvasId, t.userId] })],
+  (t) => [
+    primaryKey({ columns: [t.canvasId, t.userId] }),
+    index('canvas_members_user_canvas_idx').on(t.userId, t.canvasId),
+  ],
 )
 
 /** A folder in a workspace (shared/folders.ts, server/folders.ts). Who may

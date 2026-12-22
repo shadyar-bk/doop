@@ -84,7 +84,7 @@ whenever the value is new. The camera is kept out of it: `viewport` is in its ow
 `src/lib/camera.ts`), so a pan or zoom step wakes only what subscribes to the camera. So:
 
 1. A store read returns a primitive or something the store already holds, never a new array or object (`?? []`,
-   `.filter`, `.map`, a literal). Derive the answer inside the selector (FrameView's `selectedIds.includes(id)`,
+   `.filter`, `.map`, a literal). Derive the answer inside the selector (FrameView's `isFrameSelected`,
    `penCursor` in `CanvasDrawing.tsx`) or join it to a string key (LayersPanel's picked keys); an empty fallback is
    a module constant (`NO_THEMES` in `src/lib/frameCompose.ts`).
 2. Nothing above a leaf reads state that changes at pointer, camera or stream speed (`viewport`, `cursors`,

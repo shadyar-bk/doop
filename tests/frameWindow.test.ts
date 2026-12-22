@@ -75,3 +75,14 @@ it('rejects empty, reordered and unrelated view responses', async () => {
     )
   }
 })
+
+it.each(['worker', 'server'])('still rejects a missing current frame from the %s', async (stage) => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    const fallback = new URL(url, 'https://example.org').searchParams.get('renderer') === 'server'
+    const view = stage === 'server' && !fallback ? { kind: 'source', source: 'ref' } : { kind: 'missing' }
+    return Response.json({ version: 1, views: [{ frameId: 'a', ...view }] })
+  })
+  await expect(readWindow('c', ['a'], [], new FrameRenderer(), signal, new Set(['a']))).rejects.toThrow(
+    stage === 'server' ? 'No server expansion' : 'Frame view not available',
+  )
+})

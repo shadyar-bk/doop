@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { countRenders, renderCount, resetRenderCounts } from './renderCounts'
 import type { Canvas, Frame } from '../shared/types'
 
 /* the part of the rulers fixture's harness used here (rulers.browser.test.ts
@@ -10,6 +11,7 @@ type Harness = {
   seed: (canvas: Canvas) => void
   select: (ids: string[]) => void
   viewport: (viewport: { x: number; y: number; zoom: number }) => void
+  selectionScans: (id: string, x: number) => string[]
   updates: () => number
   state: () => { frames: Frame[]; snapGuides: unknown[] }
 }
@@ -63,6 +65,7 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
       void req.respond({ status: 200, contentType: 'application/json', body: req.postData() ?? '{}' })
     })
     await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 1 })
+    await countRenders(page, { neighbor: '[data-frame-box]:has(iframe[title="n"])' })
     await page.goto(fixtureUrl('rulers.html'))
     await page.waitForFunction(() => !!(window as unknown as { rulersHarness?: unknown }).rulersHarness)
     await page.evaluate(
@@ -113,6 +116,43 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await page.evaluate(twoFrames)
     return (await updates()) - before
   }
+
+  it('moves a large selection in one update without rendering its unselected neighbor', async () => {
+    const extra = Array.from({ length: 297 }, (_, i) => frame('far-' + i, 5000 + i * 300, 2000))
+    extra[1]!.hidden = true
+    const ids = ['a', 'b', ...extra.filter((_, i) => i % 10 === 0).map((f) => f.id)]
+    await page.evaluate(
+      ({ frames, ids, camera }) => {
+        const rulers = (window as unknown as { rulersHarness: Harness }).rulersHarness
+        rulers.seed({
+          id: 'c',
+          name: 'Drag',
+          frames,
+          pages: [{ id: 'first', name: 'Main' }],
+          createdAt: 0,
+          updatedAt: 0,
+        } as Canvas)
+        rulers.viewport(camera)
+        rulers.select(ids)
+      },
+      { frames: [...FRAMES, ...extra], ids, camera: CAMERA },
+    )
+    await page.waitForSelector('iframe[title="n"]')
+    await page.evaluate(twoFrames)
+    const scans = await page.evaluate(() => {
+      const rulers = (window as unknown as { rulersHarness: Harness }).rulersHarness
+      return rulers.selectionScans('far-2', 5500)
+    })
+    expect(scans).toEqual([])
+    const title = await dragToSnap()
+    await page.evaluate(twoFrames)
+    expect(await renderCount(page, 'neighbor')).toBeGreaterThan(0)
+    await resetRenderCounts(page)
+    expect(await updatesOfStep([title[0] + 147, title[1]])).toBe(1)
+    expect(await renderCount(page, 'neighbor')).toBe(0)
+    expect((await state()).frames.find((f) => f.id === 'far-0')!.x).toBe(5150)
+    await page.mouse.up()
+  })
 
   it('moves the whole group and shows its guides in one store update', async () => {
     const title = await dragToSnap()

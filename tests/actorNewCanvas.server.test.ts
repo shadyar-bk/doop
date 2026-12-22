@@ -49,8 +49,14 @@ describe.skipIf(!ACTORS)('a new actor canvas', { timeout: 120_000 }, () => {
       ada.post(`/api/canvases/${canvas.id}/frames`, { name: 'Hero', html: '<main><h1>Before</h1></main>' }),
     )
     const actor = actors.CanvasActor.get(canvas.id)
+    const tokens = [{ name: '--brand', type: 'color', value: '#fff', themes: { dark: '#111' } }]
+    await json(ada.post(`/api/canvases/${canvas.id}/tokens`, { tokens }))
     await restart()
 
+    const css = await ada.get(`/api/canvases/${canvas.id}/tokens?format=css`)
+    expect(await css.text()).toContain('#111')
+    const stats = await (await fetch(`${server.base}/healthz/store`)).json()
+    expect(stats.pages).toBe(0)
     const opened = await json<Canvas>(ada.get(`/api/canvases/${canvas.id}`))
     expect(opened.frames.find((f) => f.id === frame.id)?.html).toContain('Before')
     expect((await ticket(canvas.id, frame.id)).websocketUrl).toBeTruthy()

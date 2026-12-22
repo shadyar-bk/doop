@@ -8,7 +8,7 @@ import { normalizeImportUrl } from '../../importer.ts'
 import { websiteAccessErrorMessage } from '../../websiteAccess.ts'
 import { frameSummary } from '../../canvasOverview.ts'
 import { err } from '../responses.ts'
-import { searches, imports } from '../rateLimits.ts'
+import { takeToolSlot } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void {
@@ -27,7 +27,8 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
       },
     },
     async ({ url, agent_name }) => {
-      if (!searches.take(ownerId ?? agent_name)) return err('rate limit — wait a minute')
+      const refusal = takeToolSlot('search', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const site = await viewWebsite(url)
         const result = {
@@ -76,7 +77,8 @@ export function registerWebsiteTools(server: McpServer, ctx: ToolContext): void 
       } catch (e) {
         return err(e instanceof Error ? e.message : 'invalid webpage URL')
       }
-      if (!imports.take(ownerId ?? agent_name)) return err('webpage import rate limit — wait a minute')
+      const refusal = takeToolSlot('import', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const actor = actorFrom(agent_name)
         const { imported, frame } = await createImportedWebpageFrame({

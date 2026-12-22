@@ -31,6 +31,21 @@
         viewport: (viewport) => useStore.getState().setViewport(viewport),
         comments: (comments) => useStore.getState().setComments(comments),
         showLimitWall: () => useStore.getState().setLimitWall(true),
+        // Count scans of this exact selection during a synchronous box update.
+        selectionScans: (id, x) => {
+          const { selectedIds, patchFrameLocal } = useStore.getState()
+          const scans = []
+          selectedIds.includes = function (target, from) {
+            scans.push(target)
+            return Array.prototype.includes.call(this, target, from)
+          }
+          try {
+            patchFrameLocal(id, { x })
+            return scans
+          } finally {
+            delete selectedIds.includes
+          }
+        },
         select: (ids) => useStore.getState().selectMany(ids),
         prototype: (on) => useStore.getState().setPrototypeMode(on),
         /* a layer picked in the Layers panel */

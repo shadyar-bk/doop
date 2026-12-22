@@ -40,6 +40,88 @@ describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a fr
     )
   const inspectorX = () => page.$eval('[aria-label="X position"]', (el) => Number((el as HTMLInputElement).value))
 
+  it('uses the latest positions at activation and the current selection on the shortcut', async () => {
+    const play = 'button[aria-label="Present prototype"]'
+    await page.focus(play)
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('c', { y: -200 }))
+    await nextFrames(page)
+    expect(await page.$eval(play, (el) => el === document.activeElement)).toBe(true)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-proto-screen="c"]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-proto-screen]', { hidden: true })
+    const b = await titleOf('B')
+    await page.mouse.click(b.x, b.y)
+    await page.waitForSelector('[aria-label="X position"]')
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await page.keyboard.down(mod)
+    await page.keyboard.down('Alt')
+    await page.keyboard.press('Enter')
+    await page.keyboard.up('Alt')
+    await page.keyboard.up(mod)
+    await page.waitForSelector('[data-proto-screen="b"]')
+  })
+
+  it('presents the latest start through the phone actions sheet', async () => {
+    page = await pages.open()
+    await page.setViewport({ width: 390, height: 844, hasTouch: true, isMobile: true })
+    await openCanvasPage(page, [
+      canvasFrame({ id: 'a', name: 'A', x: 0, y: 0, width: 200, height: 150 }),
+      canvasFrame({ id: 'b', name: 'B', x: 260, y: 0, width: 200, height: 150 }),
+    ])
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('b', { y: -200 }))
+    const actions = 'button[aria-label="Canvas actions"]'
+    await page.waitForSelector(actions, { visible: true })
+    await nextFrames(page)
+    await page.tap(actions)
+    const row = await page.waitForSelector('button::-p-text(Present the prototype)')
+    await row!.tap()
+    await page.waitForSelector('[data-proto-screen="b"]')
+  })
+
+  it('keeps Play stable on task updates and disables it when the last visible frame disappears', async () => {
+    const play = 'button[aria-label="Present prototype"]'
+    await page.waitForSelector(play + ':enabled')
+    await nextFrames(page)
+    await resetRenderCounts(page)
+    // Count only sorts of the three fixture frames during synchronous store
+    // notifications. React can skip rendering even when a selector sorted.
+    const sorts = await page.evaluate(() => {
+      const original = Array.prototype.sort
+      let count = 0
+      Array.prototype.sort = function (compare) {
+        if (this.length === 3 && this.every((f) => f?.canvasId === 'c')) count++
+        return original.call(this, compare)
+      }
+      try {
+        for (let i = 0; i < 20; i++) window.canvasPageHarness.setTasks([])
+        return count
+      } finally {
+        Array.prototype.sort = original
+      }
+    })
+    expect(sorts).toBe(0)
+    await nextFrames(page)
+    expect(await renderCount(page, 'CanvasPage')).toBe(0)
+    await page.evaluate(() => {
+      for (const id of ['a', 'b', 'c']) window.canvasPageHarness.patchFrame(id, { hidden: true })
+    })
+    await page.waitForSelector(play + ':disabled')
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('b', { hidden: false }))
+    await page.waitForSelector(play + ':enabled')
+  })
+
+  it('outlines a hidden frame picked in Layers until another row is selected', async () => {
+    await page.evaluate(() => window.canvasPageHarness.patchFrame('c', { hidden: true }))
+    await page.waitForSelector('iframe[title="C"]', { hidden: true })
+    const rows = await page.$$('[role="treeitem"]')
+    await rows[0]!.click()
+    await page.waitForSelector('.stage .outline-dashed')
+    expect(await page.$eval('.stage .outline-dashed', (el) => el.parentElement?.textContent)).toContain('C')
+    await rows[1]!.click()
+    await page.waitForSelector('.stage .outline-dashed', { hidden: true })
+  })
+
   it('renders neither while a frame moves, and the Inspector follows it', async () => {
     /* a click on the frame's name selects it and opens the Inspector */
     const at = await titleOf('B')

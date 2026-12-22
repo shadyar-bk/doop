@@ -28,10 +28,29 @@ export function discardMessages(ws: WebSocket): void {
 }
 
 export function send(ws: WebSocket, msg: ServerMessage) {
-  if (ws.readyState !== WebSocket.OPEN) return
+  sendShared(ws, msg, undefined)
+}
+
+export type Encoding = string | { text: string; bytes: Buffer }
+
+/** Keep one JSON string for this broadcast, including held messages (counted
+ * in characters). Only prepare UTF-8 bytes on reuse. Each socket still sends
+ * a text frame and negotiates its own compression. */
+export function sendShared(ws: WebSocket, msg: ServerMessage, encoded: Encoding | undefined): Encoding | undefined {
+  if (ws.readyState !== WebSocket.OPEN) return encoded
   const waiting = held.get(ws)
-  if (!waiting) return ws.send(JSON.stringify(msg))
-  const data = JSON.stringify(msg)
+  const text = typeof encoded === 'object' ? encoded.text : (encoded ?? JSON.stringify(msg))
+  if (waiting) enqueue(ws, waiting, text)
+  else if (encoded === undefined) ws.send(text)
+  else {
+    const prepared = typeof encoded === 'string' ? { text, bytes: Buffer.from(text) } : encoded
+    ws.send(prepared.bytes, { binary: false })
+    return prepared
+  }
+  return encoded ?? text
+}
+
+function enqueue(ws: WebSocket, waiting: string[], data: string) {
   const chars = (heldChars.get(ws) ?? 0) + data.length
   /* too much waiting (a long stream while the database is slow): it rejoins rather than piling up */
   if (chars > MAX_HELD_CHARS) {

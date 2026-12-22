@@ -670,10 +670,10 @@ gives PNG, JPG or PDF, export_layer one element (get_guide export).
 - You act with the canvas role of the account you connected through: a view link reads, a
   comment link reads and comments, and only edit access writes. A refused write means asking
   the human for access, not retrying.
-- Rate limits, per account and per minute unless the server raised them: uploads 15
+- Configurable defaults per account per minute: uploads 15
   (upload_asset and upload_font together), searches 12 (images, logos, inspiration,
   view_website), image generation 6, imports 5; report_issue and share_feedback 20 an hour;
-  save_decision 500 characters a decision. Work one after another rather than in bursts.
+  save_decision 500 characters a decision. Pace calls and honor the delay returned by a local rate limit. Another call can take the next slot.
 
 ## Problems with Doop itself — report_issue and share_feedback
 

@@ -10,7 +10,7 @@ import type { Canvas, Frame, Presence, ServerMessage, WireCanvas, WireFrame } fr
 import { carriesHtml, frameMeta, withHtml } from '../frameHtml.ts'
 import { legacyFrame, legacyRestyles, type LegacyFrame } from '../legacyFrames.ts'
 import { type Conn, room } from './rooms.ts'
-import { send } from './delivery.ts'
+import { type Encoding, send, sendShared } from './delivery.ts'
 
 /* What a signed-out guest is not sent: the team's conversation (comments,
    agent tasks and their feedback, the activity feed) and its memory. A guest
@@ -45,10 +45,15 @@ export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))
+  const shareFrame = msg.type === 'frame:created' || msg.type === 'frame:updated'
+  let encoded: Encoding | undefined
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
     const shown = c.userId ? msg : forGuest(msg)
-    if (shown) send(c.ws, forPages(c, shown, composed))
+    if (!shown) continue
+    const selected = forPages(c, shown, composed)
+    if (shareFrame && selected === msg) encoded = sendShared(c.ws, msg, encoded)
+    else send(c.ws, selected)
   }
   if (msg.type === 'tokens' || msg.type === 'component')
     sharedChanges.set(canvasId, (sharedChanges.get(canvasId) ?? 0) + 1)

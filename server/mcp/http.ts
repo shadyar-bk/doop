@@ -1,3 +1,11 @@
+import { toNodeHandler } from '@modelcontextprotocol/node'
+import {
+  CLIENT_INFO_META_KEY,
+  isJsonContentType,
+  isLegacyRequest,
+  type McpHttpHandler,
+} from '@modelcontextprotocol/server'
+import { catalogServer } from './toolCatalog.ts'
 import { reportError } from '../errorReports.ts'
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -63,6 +71,7 @@ export async function serveMcpRequest(
   req: Request,
   res: Response,
   buildMcpServer: (owner?: string, ownerId?: string, clientName?: string) => McpServer,
+  modernHandler: (owner?: string, ownerId?: string, clientName?: string) => McpHttpHandler,
 ) {
   if (req.method !== 'POST') {
     res.status(405).json({
@@ -164,12 +173,40 @@ export async function serveMcpRequest(
       }
     }
   }
-  const owner = session?.userId ? await getUserName(session.userId) : undefined
   const oauthClientId = session?.clientId
+  if (!isJsonContentType(req.get('content-type'))) {
+    res.status(415).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Expected application/json' }, id: null })
+    return
+  }
+  const body = req.body ?? null
+  // The SDK reads only headers and method from this Request when given a
+  // parsed body. Avoid serializing a potentially large design for routing.
+  const request = new Request('http://localhost/mcp', { method: req.method, headers: req.headers as HeadersInit })
+  if (!(await isLegacyRequest(request, body))) {
+    const name = body?.params?._meta?.[CLIENT_INFO_META_KEY]?.name
+    const client =
+      typeof name === 'string' && name.trim()
+        ? name.trim().slice(0, 80)
+        : oauthClientId
+          ? await oauthClientName(oauthClientId)
+          : undefined
+    const owner = session?.userId ? await getUserName(session.userId) : undefined
+    const handler = modernHandler(owner, session?.userId ?? undefined, client)
+    try {
+      await toNodeHandler(handler)(req, res, body)
+    } finally {
+      await handler.close()
+    }
+    return
+  }
   const clientName =
     (bearer ? clientNamesByCredential.get(credentialKey(bearer)) : undefined) ??
     (oauthClientId ? await oauthClientName(oauthClientId) : undefined)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName)
+  const userId = session?.userId ?? undefined
+  const catalog = userId
+    ? catalogServer(req.body, req.get('mcp-protocol-version'), clientName, buildMcpServer)
+    : undefined
+  const server = catalog ?? buildMcpServer(userId ? await getUserName(userId) : undefined, userId, clientName)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's
