@@ -452,8 +452,8 @@ and fix real issues before moving on:
 For Fit and overlaps, inspect_frame reports content past the frame's edge, text cut off
 by its box, children overflowing their containers and text or controls on top of each
 other. Each problem includes a selector and box. For \`overflow\`, \`other\` identifies the
-container when it differs from the element itself. Pass selectors to read exact boxes
-and computed styles. Judge the findings against the screenshot.
+container when it differs from the element itself. Pass selectors to read exact boxes and computed
+styles of the elements you are fixing. Judge its findings against the screenshot.
 
 Prefer targeted fixes over rewrites. Never delete and restart a mostly-good frame — the
 humans watching lose work they may have been reacting to.
