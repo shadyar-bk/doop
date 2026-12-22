@@ -10,7 +10,7 @@ export const panels: Catalog['panels'] = {
   layersNoMatch: '没有与“{query}”匹配的内容。',
   layersSearch: '搜索图层',
   layersRailAria: '图层面板',
-  layersTabsAria: '图层、组件与 Token',
+  layersTabsAria: '图层、组件、Token 与待审核',
   layersTabTokens: 'Token',
   layersRailCount: { one: '图层 · {count} 个画框', other: '图层 · {count} 个画框' },
   layersDesigning: '设计中…',

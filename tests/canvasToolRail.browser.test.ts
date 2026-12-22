@@ -36,7 +36,7 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     expect(upper.left).toBe(lower.left)
     expect(upper.width).toBe(lower.width)
     expect(lower.top - upper.bottom).toBe(layout === 'floating' ? 10 : 0)
-    expect(await page.$$(shortcuts + ' button')).toHaveLength(3)
+    expect(await page.$$(shortcuts + ' button')).toHaveLength(4)
     if (layout === 'docked')
       expect((await box('aside[aria-label="Getting started"]')).left).toBeGreaterThan(lower.right)
 
@@ -81,7 +81,7 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     const upper = await box(inspector)
     const lower = await box(tabs)
     expect(await page.$$(inspector + ' button')).toHaveLength(1)
-    expect(await page.$$(tabs + ' button')).toHaveLength(4)
+    expect(await page.$$(tabs + ' button')).toHaveLength(5)
     expect(upper.top).toBe(top)
     expect(upper.left).toBe(lower.left)
     expect(upper.width).toBe(lower.width)

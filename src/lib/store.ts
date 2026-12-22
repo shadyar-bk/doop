@@ -33,7 +33,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import { useCamera, type Viewport } from './camera'
 
-export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
+export type PanelTab = 'tasks' | 'comments' | 'review' | 'activity' | 'memory'
 
 export interface CommentReplyDraft {
   text: string
@@ -151,8 +151,8 @@ export interface State {
   propertiesClosed: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
-  /** which face the Layers panel shows: the layer tree, or the design tokens */
-  layersTab: 'layers' | 'components' | 'tokens'
+  /** the active tab of the left panel, also opened from the tool rail */
+  layersTab: 'layers' | 'components' | 'tokens' | 'review'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
    *  A plain overlay flag: the panels' own open/closed state is untouched
    *  underneath, so toggling back shows exactly what was open before */
@@ -383,7 +383,7 @@ export interface State {
    *  opens and clicks open the slot again */
   openInspector(): void
   setLayersOpen(v: boolean): void
-  setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
+  setLayersTab(tab: State['layersTab']): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
   setViewport(v: Viewport): void

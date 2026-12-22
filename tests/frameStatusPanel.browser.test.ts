@@ -41,7 +41,7 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
   })
   async function open(approver = true, seed = frames) {
     await openCanvasPage(page, seed, '', { pages, frameStatuses: statuses, approver })
-    await page.focus('[aria-label^="Frame statuses · Review"]')
+    await page.focus('[aria-label="Agents panel"] [role="tab"][aria-label^="Frame statuses · Review"]')
     await page.keyboard.press('Enter')
     await page.waitForSelector(filter)
   }
@@ -82,8 +82,10 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
       )
     })
     await page.keyboard.press('Escape')
-    await page.waitForSelector('[aria-label="Frame statuses · Review 2"]:focus')
+    await page.waitForSelector('[role="toolbar"] [aria-label="Frame statuses · Review 2"]:focus')
     expect(await page.$('[data-frame-selection]')).toBeTruthy()
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(filter + ':focus')
   })
 
   it('sends the checked revisions through the status API singly and across pages', async () => {
@@ -153,11 +155,34 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
     expect(await labels()).toEqual([])
   })
 
-  it('dismisses the narrow Layers sheet when a result is opened', async () => {
+  it('keeps the two lists independent and updates both badges for a viewer', async () => {
+    await openCanvasPage(page, frames, '', { pages, frameStatuses: statuses, role: 'view' })
+    const left = '[data-layers-tabs] [aria-label="Frame statuses · Review 2"]'
+    const right = '[aria-label="Agents panel"] [aria-label="Frame statuses · Review 2"]'
+    await page.click(left)
+    await page.waitForSelector(filter)
+    await choose(filter, 'Draft1')
+    expect(await labels()).toEqual(['ReceiptCheckoutDraft'])
+    await page.click(right)
+    await page.waitForSelector('[role="tabpanel"] ' + filter)
+    expect(await labels()).toHaveLength(3)
+    expect(await page.$(boxes)).toBeNull()
+    await page.evaluate((approval) => window.canvasPageHarness.patchFrame('pay', { approval, updatedAt: 1 }), approved)
+    await expect
+      .poll(() => page.$$eval('[role="tab"][aria-label="Frame statuses · Review 1"]', (tabs) => tabs.length))
+      .toBe(2)
+    expect(await labels()).toHaveLength(2)
+    await page.focus(filter)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-layers-shortcut="review"]:focus')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-layers-tabs] [aria-selected="true"]:focus')
+    expect(await page.$$(panel)).toHaveLength(2)
+  })
+
+  it('dismisses the narrow Review sheet when a result is opened', async () => {
     await page.setViewport({ width: 390, height: 844 })
     await openCanvasPage(page, frames, '', { pages, frameStatuses: statuses })
-    await page.click('[aria-label="Canvas actions"]')
-    await page.locator('::-p-aria(Layers[role="button"])').click()
     await page.locator('[aria-label="Frame statuses · Review 2"]').click()
     await page.waitForSelector(filter)
     expect(await page.$eval(panel, (el) => el.scrollWidth <= el.clientWidth && el.clientWidth <= innerWidth)).toBe(true)
@@ -171,10 +196,10 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
     await page.evaluateOnNewDocument(() => {
       if (window !== window.top) return
       localStorage.setItem('doop-locale', 'ru')
-      localStorage.setItem('doop:canvas-panel-widths', JSON.stringify({ layers: 220, agents: 280 }))
+      localStorage.setItem('doop:canvas-panel-widths', JSON.stringify({ layers: 220, agents: 260 }))
     })
     await openCanvasPage(page, frames, '', { pages, frameStatuses: statuses })
-    await page.click('[aria-label^="Статусы фреймов"]')
+    await page.click('[aria-label="Панель агентов"] [aria-label^="Статусы фреймов"]')
     await page.click('section[aria-label="Статусы фреймов"] li label')
     const picker = '[aria-label="Задать статус"]'
     await page.waitForSelector(picker)

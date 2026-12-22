@@ -260,14 +260,14 @@ based on sibling positions can change when the HTML is restructured.
 
 ## Approve screens for development
 
-Open **Layers** and choose **Review** beside **Pages**. The number counts every
+Choose the **Review** checklist tab in either side panel. Its badge counts every
 frame in review across the canvas, including designs that changed after sign-off.
-On a phone, open **Canvas actions → Layers** first.
+Use the checklist shortcut when a panel is closed. On a phone, look at the top right.
 
 Filter by category, by a workspace status or by **Changed since approval**. Each
 option shows its count. Choose a frame to jump to it, or check one or more frames
-across pages and choose **Set status**. Shift-click checks a range. Press Esc to
-return to the page list. You can also set a frame’s status in the Inspector or
+across pages and choose **Set status**. Shift-click checks a range. Press Esc in
+the list to close the panel. You can also set a frame’s status in the Inspector or
 from the context menu. Workspace approval permissions apply in all three places.
 
 Changing the HTML or dimensions of an approved or implemented frame sends it

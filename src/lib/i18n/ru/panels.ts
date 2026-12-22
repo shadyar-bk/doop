@@ -10,7 +10,7 @@ export const panels: Catalog['panels'] = {
   layersNoMatch: 'По запросу «{query}» ничего нет.',
   layersSearch: 'Поиск слоёв',
   layersRailAria: 'Панель слоёв',
-  layersTabsAria: 'Слои, компоненты и токены',
+  layersTabsAria: 'Слои, компоненты, токены и проверка',
   layersTabTokens: 'Токены',
   layersRailCount: {
     one: 'Слои · {count} фрейм',

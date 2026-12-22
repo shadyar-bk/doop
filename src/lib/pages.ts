@@ -90,7 +90,7 @@ export function usePageLoading(): boolean {
   return useStore((s) => !s.canvas || (!!s.activePageId && !pageReady(s, s.activePageId)))
 }
 
-/** Visit a frame from a cross-page result in Layers. */
+/** Visit a frame from Find or Review across pages. */
 export function openFrame(frameId: string) {
   const s = useStore.getState()
   s.select(frameId)

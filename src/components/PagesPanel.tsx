@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { nanoid } from 'nanoid'
 import { canvasPages } from '../../shared/pages'
 import type { CanvasPageInfo } from '../../shared/types'
@@ -33,15 +33,7 @@ export const sectionHeading = 'text-caption font-normal text-ink-faint'
 const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** `onFind` opens Find in the page list's and layer tree's place (`PageFind`). */
-export function PagesPanel({
-  canvasId,
-  onFind,
-  children,
-}: {
-  canvasId: string
-  onFind: () => void
-  children?: ReactNode
-}) {
+export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () => void }) {
   const [pagesPct, setPagesPct] = usePagesPct(canvasId)
   /* the pages and whether the selection has a frame to move, not the frames:
      a drag does not draw the list again */
@@ -366,8 +358,7 @@ export function PagesPanel({
         <span data-slot="page-section-heading" className={sectionHeading}>
           {t('panels.pagesTitle')}
         </span>
-        <span className="flex min-w-0 gap-1">
-          {children}
+        <span className="flex gap-1">
           <Tooltip label={t('panels.pagesFind')} side="bottom">
             <Button
               variant="bare"

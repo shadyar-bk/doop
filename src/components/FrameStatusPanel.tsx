@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, type Ref } from 'react'
+import { type ComponentProps, memo, useMemo, useRef, useState } from 'react'
 import {
   FRAME_STATUS_CATEGORIES,
   frameStatusOf,
@@ -19,8 +19,9 @@ import { CATEGORY_LABEL, StatusDot, statusLine } from './FrameApproval'
 import { Button } from './ui/button'
 import { Checkbox } from './ui/checkbox'
 import { IconButton } from './ui/icon-button'
-import { ChevronLeftIcon, ChevronRightIcon, XIcon } from './ui/icons'
-import { PanelBody } from './ui/panel'
+import { ChevronLeftIcon, ChevronRightIcon, ListChecksIcon } from './ui/icons'
+import { PanelBody, PanelCount, PanelIconTab } from './ui/panel'
+import { ToolbarControl } from './ui/toolbar'
 import { Pressable } from './ui/pressable'
 import {
   Select,
@@ -36,22 +37,46 @@ const NO_FRAMES: Frame[] = []
 const PAGE_SIZE = 40
 const REVIEW = 'category:review'
 
-export function FrameStatusButton({ onClick, ref }: { onClick: () => void; ref: Ref<HTMLButtonElement> }) {
+/* Both rails read the same immutable frame list. Count once per change,
+   and only re-render the badges when the total changes. */
+const reviewCounts = new WeakMap<Frame[], number>()
+
+function useReviewCount() {
+  return useStore((s) => {
+    const frames = s.canvas?.frames ?? NO_FRAMES
+    const cached = reviewCounts.get(frames)
+    if (cached !== undefined) return cached
+    const count = reviewCount(frames)
+    reviewCounts.set(frames, count)
+    return count
+  })
+}
+
+export function ReviewTab() {
   const t = useT()
-  const frames = useStore((s) => s.canvas?.frames ?? NO_FRAMES)
-  const count = useMemo(() => reviewCount(frames), [frames])
+  const count = useReviewCount()
+  const label = t('panels.statusOpen', { count })
   return (
-    <Button
-      ref={ref}
-      variant="bare"
-      size="pill"
-      className={cn('h-5 min-w-0 shrink gap-1', count > 0 && 'bg-brand/10 text-brand')}
-      aria-label={t('panels.statusOpen', { count })}
-      title={t('panels.statusOpen', { count })}
-      onClick={onClick}
+    <PanelIconTab
+      value="review"
+      icon={<ListChecksIcon />}
+      title={label}
+      aria-label={label}
+      badge={<PanelCount count={count} />}
     >
-      <span className="truncate">{t('stage.statusCategoryReview')}</span> <span className="tabular-nums">{count}</span>
-    </Button>
+      {t('stage.statusCategoryReview')}
+    </PanelIconTab>
+  )
+}
+
+export function ReviewShortcut(props: Pick<ComponentProps<typeof ToolbarControl>, 'side' | 'onClick'>) {
+  const t = useT()
+  const count = useReviewCount()
+  return (
+    <ToolbarControl {...props} label={t('panels.statusOpen', { count })}>
+      <ListChecksIcon />
+      <PanelCount count={count} />
+    </ToolbarControl>
   )
 }
 
@@ -188,18 +213,15 @@ export function FrameStatusPanel({
         }
       }}
     >
-      <div className="flex flex-col gap-2 border-b border-line-soft px-3 pb-3">
+      <div className="flex flex-col gap-2 border-b border-line-soft p-3">
         <div className="flex items-center justify-between gap-1">
           <span className="text-label font-medium text-ink">{t('workspace.statusesTitle')}</span>
           <span role="status" className="ml-auto text-caption text-ink-soft">
             {t('panels.statusWaiting', { count: waiting })}
           </span>
-          <IconButton size="sm" aria-label={t('common.close')} onClick={onClose}>
-            <XIcon size="rail" />
-          </IconButton>
         </div>
         <Select value={filter} onValueChange={changeFilter}>
-          <SelectTrigger ref={trigger} autoFocus size="sm" aria-label={t('panels.statusFilter')}>
+          <SelectTrigger ref={trigger} size="sm" aria-label={t('panels.statusFilter')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="start" className="max-w-[min(340px,90vw)]">

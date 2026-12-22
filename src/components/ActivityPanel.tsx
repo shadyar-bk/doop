@@ -13,6 +13,7 @@ import {
   type PanelSurface,
   PanelBody,
   PanelClose,
+  PanelCount,
   PanelHeader,
   PanelIconTab,
   PanelTabPanel,
@@ -24,6 +25,7 @@ import { BookOpenIcon, CheckIcon, ChevronDownIcon, CommentIcon, PulseIcon, Spark
 import { DotMatrix } from './ui/dot-matrix'
 import { Dot } from './ui/dot'
 import { isResidentLimit } from './TeamAllowance'
+import { FrameStatusPanel, ReviewTab } from './FrameStatusPanel'
 import { CommentsPanel } from './CommentsPanel'
 import { PromptBar, SCOPE_ROW_CLEARANCE } from './PromptBar'
 import { AgentChat } from './AgentChat'
@@ -74,8 +76,7 @@ export function ActivityPanel({
 }) {
   const setTab = useStore((s) => s.setPanelTab)
   const canEdit = useStore(canEditOpenCanvas)
-  /* someone who cannot edit sees the comments only (PanelTabButtons) */
-  const tab = useStore((s) => (canEdit ? s.panelTab : 'comments'))
+  const tab = useStore((s) => (canEdit || s.panelTab === 'review' ? s.panelTab : 'comments'))
   const [, tick] = useState(0)
   const openThreads = useOpenThreadCount()
   const working = useStore((s) => s.tasks.filter((t) => t.agentName && !t.endedAt && !t.failedAt).length)
@@ -118,17 +119,11 @@ export function ActivityPanel({
                   ? t('panels.activityCommentsOpen', { count: openThreads })
                   : t('panels.activityCommentsTitle')
               }
-              /* open threads on this page: a count on the tab itself */
-              badge={
-                openThreads > 0 && (
-                  <span className="absolute -top-1 -right-1 grid h-[14px] min-w-[14px] place-items-center rounded-control bg-brand px-[3px] font-mono text-badge font-medium text-white">
-                    {openThreads > 99 ? '99+' : openThreads}
-                  </span>
-                )
-              }
+              badge={<PanelCount count={openThreads} />}
             >
               {t('panels.activityComments')}
             </PanelIconTab>
+            <ReviewTab />
             {canEdit && (
               <>
                 <PanelIconTab value="activity" icon={<PulseIcon />} title={t('panels.activityActivity')}>
@@ -160,6 +155,17 @@ export function ActivityPanel({
         </PanelTabPanel>
         <PanelTabPanel value="comments" className={tabEnter}>
           <CommentsPanel />
+        </PanelTabPanel>
+        <PanelTabPanel data-review-panel value="review" className={tabEnter}>
+          <FrameStatusPanel
+            key={canvasId}
+            canvasId={canvasId}
+            onClose={() => {
+              onClose()
+              requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-review-shortcut]')?.focus())
+            }}
+            onNavigate={surface === 'inline' ? onClose : undefined}
+          />
         </PanelTabPanel>
         <PanelTabPanel value="activity" className={tabEnter}>
           <ActivityList />

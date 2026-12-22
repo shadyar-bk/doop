@@ -3,7 +3,7 @@ import { approvalCategory, frameStatusOf, isReopened, type FrameStatus } from '.
 import { canvasPages, framePageId } from '../../shared/pages'
 import type { Canvas, Frame } from '../../shared/types'
 
-/** The Pages heading needs only this total, even while the list is closed.
+/** The Review shortcut needs only this total, even while the list is closed.
  *  A reopened sign-off is already in review, including on older canvases. */
 export function reviewCount(frames: readonly Frame[]): number {
   return frames.reduce((count, frame) => count + Number(approvalCategory(frame.approval) === 'review'), 0)
