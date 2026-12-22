@@ -71,6 +71,12 @@ page: [INDEX.md](INDEX.md).
   each frame under its page in reading order, the match marked. A page row opens the page; a frame row selects it
   and flies to it, switching page; ↩ takes the first result; Esc or ✕ goes back to the lists. The layer search at
   the bottom of the tree still searches inside the open page's frames. Tests: `pageFind.fast.test.ts`.
+- Frame statuses in Layers (`FrameStatusPanel.tsx`). Review beside Pages counts the review category, including
+  reopened approvals once. It replaces both lists like Find. `frameStatusFilter.ts` counts every status and category
+  from room metadata, even on unloaded pages, and orders matches by page then reading order. The panel renders
+  40 at a time. A result uses the same `openFrame` as Find and closes the phone sheet. Checks are independent of
+  canvas selection and drop on revision or filter changes. Only `canApproveOpenCanvas` gets the checklist, which
+  calls `setFramesStatus`. Tests in `frameStatusFilter.fast.test.ts` and `frameStatusPanel.browser.test.ts`.
 
 ## Camera and view
 

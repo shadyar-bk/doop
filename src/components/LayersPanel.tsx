@@ -16,6 +16,7 @@ import { canEditOpenCanvas, pickedSelectors, useStore, type State } from '../lib
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageFramesIgnoringBoxes, usePageLoading } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
+import { FrameStatusButton, FrameStatusPanel } from './FrameStatusPanel'
 import { PageFind } from './PageFind'
 import { getIdentity } from '../lib/identity'
 import { renameComponent } from '../lib/components'
@@ -278,8 +279,9 @@ export function LayersPanel({
   }
   const t = useT()
   const [query, setQuery] = useState('')
-  /* Find across every page, from the Pages heading's magnifier, in place of the two lists */
-  const [finding, setFinding] = useState(false)
+  /* Both cross-page views replace the page list and layer tree. */
+  const [view, setView] = useState<'tree' | 'find' | 'status'>('tree')
+  const statusButton = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   /* the row being dragged and where it would land; the pointer handlers are
      bound to the window for the length of the press, so they read the rows
@@ -829,14 +831,29 @@ export function LayersPanel({
           <TokensSection />
         </PanelBody>
       )}
-      {tab === 'layers' && finding && canvasId && (
-        <PageFind key={canvasId} canvasId={canvasId} onClose={() => setFinding(false)} />
+      {tab === 'layers' && view === 'find' && canvasId && (
+        <PageFind key={canvasId} canvasId={canvasId} onClose={() => setView('tree')} />
       )}
-      {tab === 'layers' && !(finding && canvasId) && (
+      {tab === 'layers' && view === 'status' && canvasId && (
+        <FrameStatusPanel
+          key={canvasId}
+          canvasId={canvasId}
+          onNavigate={onClose}
+          onClose={() => {
+            setView('tree')
+            requestAnimationFrame(() => statusButton.current?.focus())
+          }}
+        />
+      )}
+      {tab === 'layers' && (view === 'tree' || !canvasId) && (
         <>
           {/* Figma's order: the pages at the top, the frames of the active page
           under them, the search at the bottom within thumb's reach */}
-          {canvasId && <PagesPanel key={canvasId} canvasId={canvasId} onFind={() => setFinding(true)} />}
+          {canvasId && (
+            <PagesPanel key={canvasId} canvasId={canvasId} onFind={() => setView('find')}>
+              <FrameStatusButton ref={statusButton} onClick={() => setView('status')} />
+            </PagesPanel>
+          )}
           <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
             <span data-slot="frame-section-heading" className={sectionHeading}>
               {t('panels.layersTitle')}

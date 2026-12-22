@@ -42,7 +42,7 @@ const CATEGORY_HINT: Record<FrameStatusCategory, PlainMessageKey> = {
 
 /** Who set the frame's status (and through which agent), and when; for a
  *  sign-off an edit reopened, who had approved it. */
-function statusLine(t: Translate, frame: Frame): string | undefined {
+export function statusLine(t: Translate, frame: Frame): string | undefined {
   const approval = frame.approval
   if (!approval) return undefined
   const name = approval.approvedVia

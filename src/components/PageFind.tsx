@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { openFrame } from '../lib/pages'
 import { useStore } from '../lib/store'
 import { findInPages, type NameMatch } from '../lib/pageFind'
 import { useT } from '@/lib/i18n'
@@ -36,14 +37,6 @@ export function PageFind({ canvasId, onClose }: { canvasId: string; onClose: () 
   const activePageId = useStore((s) => s.activePageId)
   const selectedIds = useStore((s) => s.selectedIds)
   const groups = useMemo(() => findInPages({ id: canvasId, pages, frames }, query), [canvasId, pages, frames, query])
-
-  function openFrame(frameId: string) {
-    const s = useStore.getState()
-    s.select(frameId)
-    /* the frame alone: `select` keeps an element picked in a frame already selected */
-    s.pickElement(null, true)
-    s.requestFlyTo(frameId)
-  }
 
   const row = 'flex h-[27px] w-full min-w-0 items-center gap-1.5 rounded-row pr-2.5 text-left text-label'
   return (
