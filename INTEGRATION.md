@@ -31,9 +31,13 @@ Each one is a merge commit named `Merge upstream PR #N`. Drop a row when upstrea
 
 Fixes for issues filed on this fork. Each branch starts from `main`, stays on the fork and is merged here with a merge commit, so it can become an upstream pull request unchanged.
 
-| Branch                                  | Issue                                             | What it changes                                            |
-| --------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------- |
-| `fix/components-main-matches-instances` | [#2](https://github.com/shadyar-bk/doop/issues/2) | A component main looks like an instance with default props |
+| Branch                                  | Issue                                             | What it changes                                               |
+| --------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------- |
+| `fix/components-main-matches-instances` | [#2](https://github.com/shadyar-bk/doop/issues/2) | A component main looks like an instance with default props    |
+| `feat/mcp-inspect-parent-overflow`      | [#5](https://github.com/shadyar-bk/doop/issues/5) | `inspect_frame` reports a child that sticks out of its parent |
+| `feat/mcp-inspect-many-frames`          | [#6](https://github.com/shadyar-bk/doop/issues/6) | `inspect_frame` takes many frames; new `search_frames` tool   |
+
+`inspect_frame`'s description gets one sentence about checking many frames here, in a commit on this branch: #992 rewrites that line, so the branch for #6 leaves it alone.
 
 ## Left out
 

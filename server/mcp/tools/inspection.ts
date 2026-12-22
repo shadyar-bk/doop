@@ -89,7 +89,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     {
       title: 'Inspect a rendered frame',
       description:
-        'Inspect a rendered frame as data: colors, fonts, element boxes, and overflow/overlap problems (optional CSS selectors).',
+        'Inspect a rendered frame as data: colors, fonts, element boxes, and overflow/overlap problems (optional CSS selectors). Or check many: frame_ids, or canvas_id, at most 20 frames a call, answering only frames with problems.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.inspect_frame,
