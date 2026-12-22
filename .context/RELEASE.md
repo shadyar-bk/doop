@@ -50,6 +50,8 @@ the message and post nothing. To preview a post, or to announce a release by han
 
 ## Self-hosted server (Docker)
 
+Local uploads persist in `doop-data` at `/app/data`, separately from `doop-pg`.
+[Upgrade existing installs](../docs/compose-upgrade.md) before replacing the app.
 No container release pipeline for the server app. Self-hosting is
 `docker compose up` (`docker-compose.yml` + `Dockerfile`) - builds the app image locally, runs it
 on port 4400 alongside a `postgres:16-alpine` container, and applies DB migrations at boot

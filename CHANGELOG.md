@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Compose upgrade warning** — [Back up and migrate local uploads](docs/compose-upgrade.md) before
+replacing the app. The new `doop-data` volume starts empty and cannot recover files from a removed container.
+
 ## [0.19.0](https://github.com/doop-design/doop/compare/v0.18.0...v0.19.0) (2026-12-13)
 
 
