@@ -33,7 +33,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import { useCamera, type Viewport } from './camera'
 
-export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
+export type PanelTab = 'tasks' | 'comments' | 'review' | 'activity' | 'memory'
 
 export interface CommentReplyDraft {
   text: string

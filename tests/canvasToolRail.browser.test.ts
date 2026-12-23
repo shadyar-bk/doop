@@ -81,7 +81,7 @@ describe.skipIf(!findBrowserPath())('desktop canvas tools', () => {
     const upper = await box(inspector)
     const lower = await box(tabs)
     expect(await page.$$(inspector + ' button')).toHaveLength(1)
-    expect(await page.$$(tabs + ' button')).toHaveLength(4)
+    expect(await page.$$(tabs + ' button')).toHaveLength(5)
     expect(upper.top).toBe(top)
     expect(upper.left).toBe(lower.left)
     expect(upper.width).toBe(lower.width)

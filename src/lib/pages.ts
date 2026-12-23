@@ -89,3 +89,12 @@ export function currentPageCanvas() {
 export function usePageLoading(): boolean {
   return useStore((s) => !s.canvas || (!!s.activePageId && !pageReady(s, s.activePageId)))
 }
+
+/** Visit a frame from Find or Review across pages. */
+export function openFrame(frameId: string) {
+  const s = useStore.getState()
+  s.select(frameId)
+  /* the frame alone: `select` keeps an element picked in a frame already selected */
+  s.pickElement(null, true)
+  s.requestFlyTo(frameId)
+}

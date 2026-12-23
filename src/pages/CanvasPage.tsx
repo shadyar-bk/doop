@@ -255,7 +255,7 @@ export function CanvasPage({
     }
   }, [panelWidths])
   /* open on desktop for anyone signed in: an editor gets the Agents panel,
-     a viewer or commenter its Comments tab alone (ActivityPanel). A guest has
+     a viewer or commenter its Comments and Review tabs (ActivityPanel). A guest has
      no panel at all — the team's conversation is not sent to them. */
   const [showActivity, setShowActivity] = useState(() => !guest && !window.matchMedia('(max-width: 900px)').matches)
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI

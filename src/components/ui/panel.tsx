@@ -224,15 +224,24 @@ const PanelIconTab = React.forwardRef<
       <span className="grid size-3.5 shrink-0 place-items-center [&>svg]:size-3.5">{icon}</span>
       {/* a 0fr → 1fr grid track is the one width animation CSS can run without
           knowing the label's width */}
-      <span className="grid grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-200 ease-out group-data-[state=active]:grid-cols-[1fr] group-data-[state=active]:opacity-100 motion-reduce:transition-none">
+      <span className="grid min-w-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-200 ease-out group-data-[state=active]:grid-cols-[1fr] group-data-[state=active]:opacity-100 motion-reduce:transition-none">
         <span className="min-w-0 overflow-hidden">
-          <span className="block whitespace-nowrap pl-[7px]">{children}</span>
+          <span className="block truncate pl-[7px]">{children}</span>
         </span>
       </span>
       {badge}
     </TabsPrimitive.Trigger>
   )
 })
+
+function PanelCount({ count }: { count: number }) {
+  if (!count) return null
+  return (
+    <span className="absolute -top-1 -right-1 grid h-[14px] min-w-[14px] place-items-center rounded-control bg-brand px-[3px] font-mono text-badge font-medium text-white">
+      {count > 99 ? '99+' : count}
+    </span>
+  )
+}
 
 function PanelTabPanel({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
   return (
@@ -315,6 +324,7 @@ export {
   PanelTabs,
   PanelTab,
   PanelIconTab,
+  PanelCount,
   PanelTabPanel,
   PanelClose,
   panelVariants,
