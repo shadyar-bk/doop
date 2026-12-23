@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { createConnection } from 'node:net'
+import { createConnection, createServer, type AddressInfo } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { expect, it } from 'vitest'
 import { startServer } from './harness'
@@ -19,13 +19,21 @@ const alternateIPv4 =
     : ownIPv4.find((address) => !address?.internal)?.address
 
 async function connect(host: string, port: number): Promise<void> {
-  const socket = createConnection({ host, port, timeout: 5_000 })
+  const socket = createConnection({ host, port, timeout: 2_000 })
   socket.on('timeout', () => socket.destroy(Object.assign(new Error(`no answer from ${host}`), { code: 'ETIMEDOUT' })))
   try {
     await once(socket, 'connect')
   } finally {
     socket.destroy()
   }
+}
+
+/** Something else of ours listening on `host` alone, to show the address can be reached. */
+async function listenOn(host: string) {
+  const listener = createServer((socket) => socket.end())
+  listener.listen(0, host)
+  await once(listener, 'listening')
+  return { port: (listener.address() as AddressInfo).port, close: () => listener.close() }
 }
 
 it('listens on IPv4 and IPv6 interfaces by default', async () => {
@@ -45,11 +53,18 @@ it.skipIf(!alternateIPv4)(
   'restricts connections to the configured interface',
   async () => {
     const server = await startServer({ HOST: '127.0.0.1' })
+    const control = await listenOn(alternateIPv4!)
     try {
       expect((await fetch(`${server.base}/healthz`)).ok).toBe(true)
       expect(server.startupUrl).toBe(`http://127.0.0.1:${server.port}`)
-      await expect(connect(alternateIPv4!, server.port)).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+      /* The other address takes connections, so one to the server's port there fails because nothing listens
+         on it. A Mac whose firewall is in stealth mode does not refuse it: it gives no answer. */
+      await expect(connect(alternateIPv4!, control.port)).resolves.toBeUndefined()
+      await expect(connect(alternateIPv4!, server.port)).rejects.toMatchObject({
+        code: expect.stringMatching(/^(ECONNREFUSED|ETIMEDOUT)$/),
+      })
     } finally {
+      control.close()
       await server.stop()
     }
   },
