@@ -58,49 +58,29 @@ it('opens the official ChatGPT setup and copies the production MCP URL without d
   expect(serverBlock.querySelector('button')?.getAttribute('aria-label')).toBe('Copied')
 })
 
-it.each([
-  'https://design.acme.com:8443',
-  'https://10.design.example.com',
-  'https://127.design.example.com',
-  'https://192.168.design.example.com',
-  'https://172.16.design.example.com',
-  'https://[2606:4700:4700::1111]',
-  'https://[::ffff:808:808]',
-])('offers setup for the public self-hosted instance %s from the dashboard', async (origin) => {
-  await openChatGPT(origin)
-  expect(link('Open ChatGPT setup')).toBeDefined()
-  expect(text()).toContain(`${origin}/mcp`)
-  expect(text()).not.toContain('https://doop.design/mcp')
-  expect(text()).not.toContain('Work on Doop canvas')
-  expect(text()).not.toContain('listening for ChatGPT')
-  expect(text()).toContain('tell it which canvas to work on')
-})
+/* which addresses count as public is one function for every cloud client: its table is in claudeConnection.test.ts */
+it.each(['https://design.acme.com:8443', 'https://[2606:4700:4700::1111]'])(
+  'offers setup for the public self-hosted instance %s from the dashboard',
+  async (origin) => {
+    await openChatGPT(origin)
+    expect(link('Open ChatGPT setup')).toBeDefined()
+    expect(text()).toContain(`${origin}/mcp`)
+    expect(text()).not.toContain('https://doop.design/mcp')
+    expect(text()).not.toContain('Work on Doop canvas')
+    expect(text()).not.toContain('listening for ChatGPT')
+    expect(text()).toContain('tell it which canvas to work on')
+  },
+)
 
-it.each([
-  'http://localhost:4301',
-  'https://localhost.',
-  'https://127.0.0.1',
-  'https://192.168.1.2',
-  'https://10.0.0.1',
-  'https://172.16.1.2',
-  'https://[::1]',
-  'https://[::]',
-  'https://[fc00::1]',
-  'https://[fd12::1]',
-  'https://[fe80::1]',
-  'https://[febf::1]',
-  'https://[::ffff:7f00:1]',
-  'https://[::ffff:c0a8:102]',
-  'https://[::ffff:ac10:102]',
-  'https://doop.local',
-  'https://doop.home.arpa',
-  'http://design.acme.com',
-])('explains how to make %s reachable instead of suggesting a direct cloud connection', async (origin) => {
-  await openChatGPT(origin, 'local-canvas')
-  expect(link('Open ChatGPT setup')).toBeUndefined()
-  expect(link('View ChatGPT setup guide')?.href).toBe('https://developers.openai.com/plugins/deploy/connect-chatgpt')
-  expect(text()).toContain('ChatGPT cannot reach this address directly')
-  expect(text()).toContain('OpenAI Secure MCP Tunnel')
-  expect(text()).not.toContain('Work on Doop canvas')
-  expect(text()).not.toContain('https://doop.design/mcp')
-})
+it.each(['http://localhost:4301', 'https://192.168.1.2'])(
+  'explains how to make %s reachable instead of suggesting a direct cloud connection',
+  async (origin) => {
+    await openChatGPT(origin, 'local-canvas')
+    expect(link('Open ChatGPT setup')).toBeUndefined()
+    expect(link('View ChatGPT setup guide')?.href).toBe('https://developers.openai.com/plugins/deploy/connect-chatgpt')
+    expect(text()).toContain('ChatGPT cannot reach this address directly')
+    expect(text()).toContain('OpenAI Secure MCP Tunnel')
+    expect(text()).not.toContain('Work on Doop canvas')
+    expect(text()).not.toContain('https://doop.design/mcp')
+  },
+)

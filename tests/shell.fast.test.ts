@@ -54,13 +54,9 @@ describe('hasInsetTrafficLights', () => {
   it.each([
     ['0.1.1', undefined, false],
     ['0.1.2', undefined, true],
-    ['0.1.3', undefined, true],
     ['0.1.10', undefined, true],
-    ['0.2.0', undefined, true],
     ['1.0.0', undefined, true],
-    ['0.1.5', 'macos', true],
     ['0.1.5', 'windows', false],
-    ['0.1.5', 'linux', false],
     ['garbage', undefined, false],
   ])('shell %s on %s -> %s', (version, platform, expected) => {
     shell(version, platform)

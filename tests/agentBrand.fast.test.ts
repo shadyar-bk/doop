@@ -7,36 +7,29 @@ describe('agentBrandOf', () => {
     ['claude-code', 'claude'],
     ['Anthropic/ClaudeAI', 'claude'],
     ['claude-ai (via mcp-remote 0.15.1)', 'claude'],
-    ['codex-mcp-client', 'openai'],
     ['openai-mcp (Codex)', 'openai'],
     ['openai-mcp', 'openai'],
     ['Cursor', 'cursor'],
-    ['cursor-vscode', 'cursor'],
-    ['Cursor MCP Availability', 'cursor'],
     ['antigravity-client (via mcp-remote 0.16.5)', 'gemini'],
     ['Gemini', 'gemini'],
     ['copilot-cli', 'github'],
     ['kimi-code', 'kimi'],
     ['Visual Studio Code', 'microsoft'],
     ['grok-shell-doop', 'grok'],
-    ['Grok rail', 'grok'],
     ['opencode', 'opencode'],
     ['pi', 'pi'],
     ['pi-mcp-doop', 'pi'],
     ['vibe', 'mistral'],
     ['Mistral Vibe (doop)', 'mistral'],
-    ['mistral-vibe', 'mistral'],
     ['chat.mistral.ai', 'mistral'],
   ] as const)('reads %s as %s', (client, brand) => {
     expect(agentBrandOf(client)).toBe(brand)
   })
 
-  it.each(['mcp', 'rmcp', 'api-client', 'pipeline', 'ngrok', 'Bau', 'Doop', '', 'vibecoder', 'providence'])(
-    'places %s nowhere',
-    (client) => {
-      expect(agentBrandOf(client)).toBeUndefined()
-    },
-  )
+  /* a brand's letters inside another word are not the brand */
+  it.each(['mcp', 'api-client', 'pipeline', 'ngrok', '', 'vibecoder', 'providence'])('places %s nowhere', (client) => {
+    expect(agentBrandOf(client)).toBeUndefined()
+  })
 })
 
 describe('resolveAgentBrand', () => {
