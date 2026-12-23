@@ -313,11 +313,11 @@ describe('conditional frame saves', () => {
   })
 })
 
-/* One restart for everything that must be stored rather than held in memory: a lock, a turn, a
-   whole canvas duplicate (its frame, uploaded image and guideline), and the embedded
-   database itself, which a graceful shutdown closes. */
+/* One restart for everything that must be stored rather than held in memory: a lock and a turn, and
+   the embedded database itself, which a graceful shutdown closes. A canvas duplicate has its own
+   restart, in duplicatePersistence.server.test.ts. */
 describe('across a server restart', () => {
-  it('keeps locks, turns and a complete canvas duplicate, and closes the database on the way down', async () => {
+  it('keeps locks and turns, and closes the database on the way down', async () => {
     const owner = await new Client(server).signUp('durable@test.dev', 'Durable Owner')
 
     /* a lock */
@@ -331,39 +331,6 @@ describe('across a server restart', () => {
       await owner.post(`/api/canvases/${turns.id}/frames`, { name: 'Tilted', rotation: -12.5 })
     ).json()
     expect(tilted.rotation).toBe(-12.5)
-
-    /* a duplicate of a canvas with an uploaded image and a guideline */
-    const source = await (await owner.post('/api/canvases', { name: 'Persistent design' })).json()
-    const sourceFrame = await (await owner.post(`/api/canvases/${source.id}/frames`, { name: 'Image frame' })).json()
-    const png = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-      'base64',
-    )
-    const upload = await owner.req(`/api/canvases/${source.id}/assets`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'image/png' },
-      body: png,
-    })
-    const asset = await upload.json()
-    expect(upload.status, JSON.stringify(asset)).toBe(200)
-    expect(
-      (
-        await owner.patch(`/api/frames/${sourceFrame.id}`, {
-          html: `<img src="${asset.url}" alt="persistent duplicate">`,
-        })
-      ).status,
-    ).toBe(200)
-    expect(
-      (
-        await owner.req(`/api/canvases/${source.id}/guidelines/brand`, {
-          method: 'PUT',
-          body: JSON.stringify({ markdown: 'Use the brand blue.', title: 'Brand' }),
-        })
-      ).status,
-    ).toBe(200)
-    const duplicateResponse = await owner.post(`/api/canvases/${source.id}/duplicate`)
-    const duplicate = await duplicateResponse.json()
-    expect(duplicateResponse.status, JSON.stringify(duplicate)).toBe(200)
 
     /* the embedded database is open while the server runs, and closed by a graceful shutdown */
     const pidFile = path.join(server.dataDir, 'data', 'pg', 'postmaster.pid')
@@ -383,19 +350,5 @@ describe('across a server restart', () => {
 
     const turnedAgain: Canvas = await (await again.get(`/api/canvases/${turns.id}`)).json()
     expect(turnedAgain.frames.find((f) => f.id === tilted.id)?.rotation).toBe(-12.5)
-
-    const response = await again.get(`/api/canvases/${duplicate.id}`)
-    const restored = await response.json()
-    expect(response.status, JSON.stringify(restored)).toBe(200)
-    expect(restored.linkAccess).toBeUndefined()
-    expect(restored.memberIds).toBeUndefined()
-    expect(restored.frames).toHaveLength(1)
-    expect(restored.frames[0].id).not.toBe(sourceFrame.id)
-    expect(restored.guidelines).toMatchObject([{ name: 'brand', markdown: 'Use the brand blue.', title: 'Brand' }])
-
-    const assetPath = new URL(restored.frames[0].html.match(/src="([^"]+)"/)![1]).pathname
-    const copiedAsset = await fetch(`${server.base}${assetPath}`)
-    expect(copiedAsset.status).toBe(200)
-    expect(copiedAsset.headers.get('content-type')).toBe('image/png')
   }, 70_000)
 })
