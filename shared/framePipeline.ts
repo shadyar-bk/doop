@@ -1,6 +1,7 @@
 import { serializeOuter } from 'parse5'
 import { htmlTokens } from './htmlTokens.ts'
-import { sameMarkup, sameMarkupList, valuesInTag } from './attrAngles.ts'
+import { sameMarkup, sameMarkupList } from './attrAngles.ts'
+import { valuesInTag } from './quotedValues.ts'
 import { componentSourceCss, extractComponentCss, frameHeadTags, frameStylesheets } from './componentCss.ts'
 import {
   attrOf,
@@ -33,6 +34,7 @@ import {
   type ComponentProp,
 } from './components.ts'
 import { componentClosure, sourceOf } from './frameCompose.ts'
+import type { FrameMap } from './frameMap.ts'
 import { hostIconLinks } from './hostedIcons.ts'
 import { refuseUnclosedUses } from './writeRefusal.ts'
 import { restingHtml, rendersWhole } from './frameRest.ts'
@@ -310,6 +312,9 @@ export interface PreparedHtml {
   moved: ComponentDef[]
   /** components this write took up from the workspace library: the room needs them, and their tokens */
   adopted: ComponentDef[]
+  /** the frame as it is now stored, lined up with `html`, from a write that was prepared from
+   *  what it changes (shared/framePatch.ts) */
+  map?: FrameMap
 }
 
 /** Options of a frame write's preparation. `refuseUnclosed`: an agent's whole write, refused
@@ -341,7 +346,7 @@ export function prepareFrameHtml(
     const moved = lost ? prepareMains(store, frameId, incoming, by, contextFor(store)).moved : []
     return {
       html: incoming,
-      issues: removedInstanceIssues(store, priorHtml, incoming),
+      issues: removedInstances(store, priorHtml, incoming),
       changed: [],
       moved,
       adopted: [],
@@ -358,7 +363,7 @@ export function prepareFrameHtml(
     const html = syncComponentHead(instances, closureOf(usedComponentIds(instances), store))
     return {
       html,
-      issues: dedupeIssues([...ctx.issues, ...removedInstanceIssues(store, priorHtml, html)]),
+      issues: dedupeIssues([...ctx.issues, ...removedInstances(store, priorHtml, html)]),
       changed: mains.changed,
       moved: mains.moved,
       adopted: adoption.added,
@@ -404,7 +409,7 @@ function* placementIds(html: string): Generator<string> {
   }
 }
 
-function removedInstanceIssues(store: FrameWriteStore, prior: string, next: string): ComponentIssue[] {
+export function removedInstances(store: FrameWriteStore, prior: string, next: string): ComponentIssue[] {
   if (prior === next || !prior.includes(DOOP_ATTR.instance)) return []
   const removed = new Map<string, number>()
   for (const id of placementIds(prior)) removed.set(id, (removed.get(id) ?? 0) + 1)

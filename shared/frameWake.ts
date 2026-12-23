@@ -9,7 +9,8 @@ import {
   prepareInstances,
   type EngineContext,
 } from './componentEngine.ts'
-import { withoutIdStream } from './elementId.ts'
+import { idsMadeUp, withoutIdStream } from './elementId.ts'
+import type { ReferenceSpan } from './frameMap.ts'
 import { ParseBudgetError, type ParseBudget, type ParseLimits } from './parseBudget.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
@@ -151,6 +152,18 @@ function wakingContext(
   }
 }
 
+/** The same context, noting the definitions it finds. */
+function tracing(ctx: EngineContext, { used }: WakeTrace): EngineContext {
+  return {
+    ...ctx,
+    find(ref) {
+      const def = ctx.find(ref)
+      if (def) used.add(def)
+      return def
+    },
+  }
+}
+
 /** How a read takes its ids. `ownIds`: whatever the read mints is drawn from the id stream of
  *  the command it runs in (shared/elementId.ts `withIdStream`), as the command's own. Only a
  *  restore's read of its version is that, on both hosts. Every other read (a page taken into
@@ -158,6 +171,16 @@ function wakingContext(
  *  server reads its frames before any command, so a host drawing there would mint every id
  *  after it apart from the other. */
 export type ReadIds = { ownIds?: boolean }
+
+/** What a rendering was made of, noted while it is made, for a map of it (shared/frameLift.ts
+ *  `tracedMap`): where each reference stands in the stored text and what it rendered in the
+ *  result, and every definition looked up on the way. */
+export interface WakeTrace {
+  spans: ReferenceSpan[]
+  used: Set<ComponentDef>
+  /** an id was made up for an instance stored without one: rendered again, it gets another */
+  madeUp?: boolean
+}
 
 /** `work`, drawing from the open id stream only when asked to (`ReadIds`). */
 function readingIds<T>({ ownIds }: ReadIds, work: () => T): T {
@@ -177,9 +200,15 @@ export function wakingHtml(
   where: string,
   report: WakeReport = { lost: 0, revived: [] },
   notify: WakeNotify = logWake,
-  options: ReadIds & { maxExpansionChars?: number } = {},
+  options: ReadIds & WakeOptions = {},
 ): ExpandedHtml {
   return readingIds(options, () => wake(stored, defs, where, report, notify, options)) as ExpandedHtml
+}
+
+interface WakeOptions {
+  maxExpansionChars?: number
+  trace?: WakeTrace
+  lookup?: ReadOptions['lookup']
 }
 
 function wake(
@@ -188,13 +217,19 @@ function wake(
   where: string,
   report: WakeReport,
   notify: WakeNotify,
-  { maxExpansionChars: maxChars, lookup }: { maxExpansionChars?: number; lookup?: ReadOptions['lookup'] },
+  { maxExpansionChars: maxChars, trace, lookup }: WakeOptions = {},
 ) {
   const references = holdsReferences(stored)
   if (!references && !holdsInstancesBehind(stored, defs, lookup)) return stored
-  const ctx = wakingContext(defs, where, report, notify, lookup)
+  const waking = wakingContext(defs, where, report, notify, lookup)
+  const ctx = trace ? tracing(waking, trace) : waking
+  const onUse: Parameters<typeof expandUses>[4] = trace && {
+    onUse: ({ start, end }, view) => trace.spans.push({ start, end, viewStart: view.start, viewEnd: view.end }),
+  }
+  const before = idsMadeUp()
   /* not `final`: a reference a stream left half written stays as text, as it was in memory */
-  const expanded = references ? expandUses(stored, ctx, [], 0, { maxChars }) : stored
+  const expanded = references ? expandUses(stored, ctx, [], 0, { maxChars, ...onUse }) : stored
+  if (trace) trace.madeUp = idsMadeUp() !== before
   if (!holdsInstancesBehind(expanded, defs, lookup)) return expanded
   try {
     const current = prepareInstances(expanded, ctx, { keepUnknown: true })
@@ -272,6 +307,8 @@ export interface ReadOptions {
   strict?: boolean | 'budget'
   /** a restore's read of its version: what it mints is the command's own (`ReadIds`) */
   ownIds?: boolean
+  /** noted as the frame renders; without meaning when the read says it `failed` or lost any */
+  trace?: WakeTrace
 }
 
 /** Rendering a stored frame threw, and reading it with its references as placeholders threw
@@ -297,7 +334,7 @@ export function readStored(
   stored: string,
   defs: readonly ComponentDef[],
   where: string,
-  { budget, limits, notify = logWake, strict = false, ownIds, lookup }: ReadOptions = {},
+  { budget, limits, notify = logWake, strict = false, ownIds, trace, lookup }: ReadOptions = {},
 ): StoredRead {
   // When tracking lookups, let wake check instance markers so it sees even
   // the ones that are already current.
@@ -313,7 +350,7 @@ export function readStored(
   }
   const report: WakeReport = { lost: 0, revived: [] }
   try {
-    const html = run(() => wake(stored, defs, where, report, noting, { lookup }))
+    const html = run(() => wake(stored, defs, where, report, noting, { trace, lookup }))
     if (strict && overBudget) throw overBudget
     return {
       html,

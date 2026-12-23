@@ -2,7 +2,9 @@
 
 This branch is upstream `main` plus open upstream pull requests that are not merged yet. The local Doop server runs from it. It is never the source of a pull request: changes for upstream start from `main` on their own branch.
 
-Base: [`44ff49cc`](https://github.com/doop-design/doop/commit/44ff49cc9133d91f7e11ec8d4f6b35cf54f7d316) on 22 December 2026.
+Upstream `main` through [`02201f60`](https://github.com/doop-design/doop/commit/02201f6018855a867be263b121d0ceedb0f34b69) on 24 December 2026. This refresh keeps the integration history, including the fork's performance changes and the existing pull request revisions.
+
+The fork already applied `0089_canvas_members_by_user`. Upstream's `0089_component_refs` runs here as `0090_component_refs` with its original SQL and timestamp. Keep the applied migrations in order when bringing in the next upstream migration.
 
 ## Carried pull requests
 
