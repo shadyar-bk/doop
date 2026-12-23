@@ -236,6 +236,19 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     expect(await pageLoads()).toEqual([])
   })
 
+  /** The camera once it has held still for ten frames in a row. */
+  const cameraAtRest = () =>
+    page.evaluate(async () => {
+      let at = JSON.stringify(window.camera())
+      for (let still = 0; still < 10; still++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+        const now = JSON.stringify(window.camera())
+        if (now !== at) still = -1
+        at = now
+      }
+      return window.camera()
+    })
+
   it('flies to a frame on a page this browser has not read, and stays on it when the page arrives', async () => {
     const far = { ...frame('far', 'second', '<h1>Far</h1>'), x: 3000, y: 2000 }
     await open('', ['first'], [home, far])
@@ -245,13 +258,11 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     await page.evaluate(() => window.flyTo('far'))
     await page.waitForFunction(() => window.room.sent.some((message) => message.type === 'page:load'))
     /* the camera glides to the frame's box while its HTML is on its way */
-    await new Promise((resolve) => setTimeout(resolve, 900))
-    const flown = await page.evaluate(() => window.camera())
-    expect(flown).not.toEqual(before)
+    await page.waitForFunction((from) => JSON.stringify(window.camera()) !== from, {}, JSON.stringify(before))
+    const flown = await cameraAtRest()
 
     await deliverPage('second', [far])
     await page.waitForSelector('iframe[title="far"]')
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(await page.evaluate(() => window.camera())).toEqual(flown)
+    expect(await cameraAtRest()).toEqual(flown)
   })
 })

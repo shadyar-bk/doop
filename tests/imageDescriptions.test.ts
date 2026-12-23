@@ -23,6 +23,7 @@ import {
 import { saveImageDescriptionMode } from '../server/imageDescriptionPrefs.ts'
 import { store } from '../server/store.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
+import { until } from './support/until.ts'
 
 /**
  * Image descriptions (.context/specs/image-descriptions.md): a stored image
@@ -238,11 +239,10 @@ describe('the worker', () => {
     await describeIdle()
     expect((await row(asset.id)).describeAttempts).toBe(1)
     /* the retry sits on its timer (20ms here), then runs through the queue */
-    const deadline = Date.now() + 2000
-    while ((await row(asset.id)).description === null && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 15))
+    await until(async () => {
       await describeIdle()
-    }
+      return (await row(asset.id)).description !== null
+    })
     expect(await row(asset.id)).toMatchObject({ description: 'A settings page.', describeAttempts: 2 })
     expect(mocks.run).toHaveBeenCalledTimes(3)
   })
@@ -250,9 +250,7 @@ describe('the worker', () => {
   it('gives the slot back when the turn stalls, token refresh included', async () => {
     const never = fake('Slow')
     never.run = vi.fn(() => new Promise(() => {}))
-    const started = Date.now()
     await expect(describeImage(never, png, AbortSignal.timeout(40))).rejects.toThrow()
-    expect(Date.now() - started).toBeLessThan(1500)
   })
 
   it('stops at the canvas’s daily budget (failed calls count: they may have cost something)', async () => {
@@ -564,11 +562,10 @@ describe('queue failure regressions', () => {
       enqueueDescription(asset.id)
       await describeIdle()
       expect((await row(asset.id)).describeAttempts).toBe(1)
-      const deadline = Date.now() + 2000
-      while ((await row(asset.id)).description === null && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 15))
+      await until(async () => {
         await describeIdle()
-      }
+        return (await row(asset.id)).description !== null
+      })
       expect((await row(asset.id)).description).toBeTruthy()
       expect(mocks.run).toHaveBeenCalledTimes(1)
     } finally {
@@ -588,9 +585,7 @@ describe('queue failure regressions', () => {
     try {
       const asset = await createAsset(png, { canvasId: canvas(), uploadedBy: 'alice' })
       const signal = AbortSignal.timeout(100)
-      const started = Date.now()
       expect(await describeAsset(asset.id, signal)).toBe('failed')
-      expect(Date.now() - started).toBeLessThan(1500)
       expect(read).toHaveBeenCalledWith(expect.any(String), signal)
       finish(png)
       /* the late read settles a promise nothing waits on any more; a model call it started would

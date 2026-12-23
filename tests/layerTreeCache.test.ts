@@ -81,10 +81,16 @@ describe('the trees kept', () => {
     }))
     const walk = () => holdingLayerTrees('many', () => frames.map(layerTreeOf))
     const trees = walk()
-    const started = performance.now()
-    for (let i = 0; i < 50; i++) expect(walk()[999]).toBe(trees[999])
-    /* some 10 ms here; a scan of the cache on every read took seconds */
-    expect(performance.now() - started).toBeLessThan(500)
+    /* the fastest of 50 walks, so a machine under load does not fail it: a walk takes well under a
+       millisecond, and one that scans the cache on every read far more */
+    let fastest = Infinity
+    for (let i = 0; i < 50; i++) {
+      const started = performance.now()
+      const again = walk()
+      fastest = Math.min(fastest, performance.now() - started)
+      expect(again[999]).toBe(trees[999])
+    }
+    expect(fastest).toBeLessThan(10)
     releaseLayerTrees('many')
   })
 

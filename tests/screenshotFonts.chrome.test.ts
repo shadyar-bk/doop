@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { withSettleMarker } from '../server/quickScreenshot.ts'
-import { settleFonts } from '../server/renderFonts.ts'
+import { FONT_SETTLE_MS, settleFonts } from '../server/renderFonts.ts'
 import { findBrowserPath, measureContent, openIsolatedPage, renderFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
@@ -103,7 +103,8 @@ describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
     const { page, close } = await openIsolatedPage()
     try {
       await page.setContent(withSettleMarker(frame('<link rel="stylesheet" href="">').html, false, 0))
-      await page.waitForSelector('html[data-doop-render-settled]', { timeout: 2000 })
+      /* waiting one out would take the whole FONT_SETTLE_MS */
+      await page.waitForSelector('html[data-doop-render-settled]', { timeout: FONT_SETTLE_MS - 1000 })
     } finally {
       await close()
     }
@@ -148,7 +149,7 @@ describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
       )
       const started = Date.now()
       expect(await settleFonts(page.mainFrame(), 300)).toBe('timed out')
-      expect(Date.now() - started).toBeLessThan(2000)
+      expect(Date.now() - started).toBeLessThan(FONT_SETTLE_MS)
     } finally {
       await close()
     }
@@ -164,9 +165,8 @@ describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
         `<!doctype html><html><head><base href="${origin}/"><link rel="stylesheet" href="/a/missing.css">` +
           `<link rel="stylesheet" href="/a/face.css?font-delay=500"></head><body>${TEXT}</body></html>`,
       )
-      const started = Date.now()
+      /* a wait on it would run into the deadline and say so */
       expect(await settleFonts(page.mainFrame())).toBe('loaded')
-      expect(Date.now() - started).toBeLessThan(3000)
       expect(await page.evaluate(() => document.fonts.check('italic 700 32px Probe'))).toBe(true)
     } finally {
       await close()

@@ -29,12 +29,16 @@ describe('the load part of the [memory] line', () => {
   it('shows a blocked event loop as busy, with the block as the worst delay', async () => {
     const load = loadMeter({ sockets: () => 0 })
     load.read()
+    const since = Date.now()
     await sleep(50)
     blockFor(200)
     /* the delay histogram's own timer records the late tick once the loop is free */
     await sleep(50)
-    const [, busy, worst] = /^loop (\d+)% busy, delay p99 [\d,]+ ms, max ([\d,]+) ms/.exec(load.read()) ?? []
-    expect(Number(busy)).toBeGreaterThanOrEqual(40)
+    const line = load.read()
+    /* the share the block was of the time that really passed, which on a loaded machine is more than 300 ms */
+    const share = (200 / (Date.now() - since)) * 100
+    const [, busy, worst] = /^loop (\d+)% busy, delay p99 [\d,]+ ms, max ([\d,]+) ms/.exec(line) ?? []
+    expect(Number(busy)).toBeGreaterThanOrEqual(Math.floor(share * 0.9))
     expect(Number(worst?.replace(',', ''))).toBeGreaterThanOrEqual(200)
   })
 })

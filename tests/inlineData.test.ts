@@ -138,12 +138,10 @@ describe('base64 that is not a data: URI', () => {
     expect(newInlineData(held + loader(more), doc(held))).toEqual([{ mime: 'embedded/base64', bytes: 6003 }])
   })
 
+  /* one pass takes milliseconds; walking each run from every character takes minutes, past the test's timeout */
   it('reads megabytes of it in one pass', () => {
     const html = loader(packed(6_000_000)) + `<p>${'Ab3+ '.repeat(200_000)}</p>`
-    const started = performance.now()
     expect(newInlineData(html)).toEqual([{ mime: 'embedded/base64', bytes: 4_500_000 }])
-    /* a loose bound: one pass takes milliseconds, walking each run from every character minutes */
-    expect(performance.now() - started).toBeLessThan(10_000)
   })
 
   it('sees a block wrapped over lines or written as joined strings', () => {

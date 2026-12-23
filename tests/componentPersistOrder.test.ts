@@ -44,6 +44,7 @@ vi.mock('../server/db/index.ts', () => {
 })
 
 const persist = await import('../server/db/persist.ts')
+const { WRITE_RETRIES_MS } = await import('../server/db/writes/lifecycle.ts')
 
 const def = (patch: Partial<ComponentDef>): ComponentDef => ({
   id: 'cmp-1',
@@ -150,12 +151,12 @@ describe('writes to one component row', () => {
   /* last: a drained module stays drained */
   it('reach the database at shutdown, a retry waiting out its delay included', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
+    /* a delay longer than the test may take: only a flush that cuts it short gets past it */
+    WRITE_RETRIES_MS[0] = 60 * 60_000
     pool.failures = 1
     persist.saveComponent('canvas-1', filled, true)
     await vi.waitFor(() => expect(pool.sent).toBe(1))
-    const started = Date.now()
     await persist.flush(() => undefined)
-    expect(Date.now() - started).toBeLessThan(400)
     expect(stored()?.rev).toBe(1)
   })
 })

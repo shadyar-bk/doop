@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startStallWatchdog, type StallWatchdog } from '../server/stallWatchdog.ts'
 import { runOperation } from '../server/workBudget.ts'
+import { until } from './support/until.ts'
 
 /* The watcher writes to a file here, and the test reads that file synchronously from
    inside the busy loop's operation: whatever it finds was written while this thread was
@@ -21,6 +22,14 @@ function block(ms: number) {
   while (Date.now() < until) {
     /* nothing can run here: no timer, no promise, no I/O callback */
   }
+}
+
+/** Block this thread until the watcher has done what `seen` looks for, then a little longer, so a line it
+ *  wrongly repeats shows too. A machine under load makes this slower, not wrong. */
+function blockUntil(seen: () => boolean) {
+  const giveUp = Date.now() + 15_000
+  while (!seen() && Date.now() < giveUp) block(10)
+  block(100)
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -41,12 +50,11 @@ afterEach(async () => {
 describe('the stall watchdog', () => {
   it('names the operation in flight while the main thread is still blocked', async () => {
     watchdog = startStallWatchdog({ logMs: 200, exitMs: 0, slowMs: 0, logFile, exit: 'flag', stack: false })
-    /* the watcher thread is up and has seen a heartbeat */
     await wait(150)
     expect(logged()).toBe('')
 
     const seenWhileBlocked = runOperation('mcp update_frame', 'canvas-stalled', () => {
-      block(900)
+      blockUntil(() => logged() !== '')
       return logged()
     })
 
@@ -58,8 +66,7 @@ describe('the stall watchdog', () => {
     expect(watchdog.exitRequested()).toBe(false)
 
     /* and it says when the loop is back */
-    await wait(300)
-    expect(logged()).toContain('answering again')
+    await until(() => logged().includes('answering again'))
     expect(watchdog.stallsLogged()).toBe(1)
   })
 
@@ -68,7 +75,7 @@ describe('the stall watchdog', () => {
     await wait(150)
 
     function theRunawayLoop() {
-      block(1500)
+      blockUntil(() => logged().includes('main thread stack'))
       return logged()
     }
     const seenWhileBlocked = runOperation('mcp update_frame', 'canvas-stalled', theRunawayLoop)
@@ -76,30 +83,28 @@ describe('the stall watchdog', () => {
     const stack = seenWhileBlocked.split('\n').find((line) => line.startsWith('[stall] main thread stack'))
     expect(stack).toMatch(/^\[stall\] main thread stack, \d+ ms after it was asked for, innermost first: /)
     expect(stack).toMatch(
-      /block \(tests\/stallWatchdog\.test\.ts:\d+\) < theRunawayLoop \(tests\/stallWatchdog\.test\.ts:\d+\)/,
+      /blockUntil \(tests\/stallWatchdog\.test\.ts:\d+\) < theRunawayLoop \(tests\/stallWatchdog\.test\.ts:\d+\)/,
     )
 
     /* the thread was let go again: the loop answers, and a second stall is asked afresh */
-    await wait(300)
-    expect(logged()).toContain('answering again')
-    runOperation('mcp update_frame', 'canvas-stalled', () => block(1000))
-    await wait(300)
-    expect(logged().match(/main thread stack/g)).toHaveLength(2)
+    await until(() => logged().includes('answering again'))
+    const stacks = () => logged().match(/main thread stack/g)?.length
+    runOperation('mcp update_frame', 'canvas-stalled', () => blockUntil(() => stacks() === 2))
+    expect(stacks()).toBe(2)
   })
 
   it('logs a collection that paused the process for long enough', async () => {
     const lines = vi.spyOn(console, 'log').mockImplementation(() => {})
     watchdog = startStallWatchdog({ logMs: 0, exitMs: 0, slowMs: 0, gcPauseMs: 0.001 })
-    let kept = 0
-    for (let round = 0; round < 40; round++) {
-      kept += Array.from({ length: 2 ** 16 }, (_, index) => ({ index })).length
-      await wait(5)
-    }
-    await wait(100)
-
-    expect(kept).toBeGreaterThan(0)
-    const pauses = lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[gc]'))
-    expect(pauses[0]).toMatch(
+    /* garbage until a collection of it is logged */
+    const pause = await until(
+      () => {
+        Array.from({ length: 2 ** 16 }, (_, index) => ({ index }))
+        return lines.mock.calls.map(([line]) => String(line)).find((line) => line.startsWith('[gc]'))
+      },
+      { interval: 5 },
+    )
+    expect(pause).toMatch(
       /^\[gc\] a (major|minor|incremental|weak-callback) collection paused the process for [\d,]+ ms$/,
     )
   })
@@ -109,7 +114,7 @@ describe('the stall watchdog', () => {
     await wait(150)
 
     const seenWhileBlocked = runOperation('PATCH /api/frames/f1', 'canvas-gone', () => {
-      block(1000)
+      blockUntil(() => watchdog!.exitRequested())
       return { log: logged(), exit: watchdog!.exitRequested() }
     })
 
@@ -126,7 +131,7 @@ describe('the stall watchdog', () => {
     await wait(150)
 
     const seenWhileBlocked = runOperation('mcp set_frame_html', 'canvas-late-log', () => {
-      block(1200)
+      blockUntil(() => watchdog!.exitRequested())
       return { log: logged(), exit: watchdog!.exitRequested() }
     })
 
@@ -168,12 +173,15 @@ describe('the stall watchdog', () => {
       block(250)
       await wait(100)
     })
-    await runOperation('GET /healthz', undefined, async () => wait(20))
+    /* done at once, so no load makes it slow */
+    await runOperation('GET /healthz', undefined, async () => {})
 
-    const slow = lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[slow-op]'))
-    expect(slow).toHaveLength(1)
-    expect(slow[0]).toContain('mcp import_webpage canvas=canvas-slow took')
-    const delay = Number(/worst event-loop delay meanwhile (\d+) ms/.exec(slow[0]!)?.[1])
+    /* said on the next round of timers, after everything that ended before it */
+    const slow = () => lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[slow-op]'))
+    await until(() => slow().length)
+    expect(slow()).toHaveLength(1)
+    expect(slow()[0]).toContain('mcp import_webpage canvas=canvas-slow took')
+    const delay = Number(/worst event-loop delay meanwhile (\d+) ms/.exec(slow()[0]!)?.[1])
     expect(delay).toBeGreaterThan(150)
   })
 
@@ -186,11 +194,12 @@ describe('the stall watchdog', () => {
       await wait(50)
       block(400)
     })
-    await wait(50)
 
-    const slow = lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[slow-op]'))
-    expect(slow).toHaveLength(1)
-    const delay = Number(/worst event-loop delay meanwhile (\d+) ms/.exec(slow[0]!)?.[1])
+    /* said on the next round of timers, after everything that ended before it */
+    const slow = () => lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[slow-op]'))
+    await until(() => slow().length)
+    expect(slow()).toHaveLength(1)
+    const delay = Number(/worst event-loop delay meanwhile (\d+) ms/.exec(slow()[0]!)?.[1])
     expect(delay).toBeGreaterThan(300)
   })
 
@@ -202,7 +211,7 @@ describe('the stall watchdog', () => {
     const held = new Promise<void>((resolve) => (release = resolve))
     const open = Array.from({ length: 70 }, (_, index) => runOperation(`GET /slow/${index}`, undefined, () => held))
     const seen = runOperation('the blocker', undefined, () => {
-      block(500)
+      blockUntil(() => logged() !== '')
       return logged()
     })
     expect(seen).toContain('in flight, newest first')
@@ -213,20 +222,21 @@ describe('the stall watchdog', () => {
 
   it('logs a heap jump on its heartbeat, naming the operation that held the memory', async () => {
     const lines = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const jump = () => lines.mock.calls.map(([line]) => String(line)).find((line) => line.startsWith('[heap-jump]'))
     watchdog = startStallWatchdog({ logMs: 0, exitMs: 0, slowMs: 0, heapJumpMb: 64, logFile })
+    /* past the first heartbeat, whose reading a jump is measured from */
     await wait(600)
     await runOperation('mcp get_frame', 'canvas-big', async () => {
-      /* about 160 MB held across a few heartbeats, in arrays big enough for the large-object space
+      /* about 160 MB held until a heartbeat has read it, in arrays big enough for the large-object space
          (filled natively: a callback per element took a second of the test) */
       const held = Array.from({ length: 20 }, (_, index) => Array<number>(2 ** 20).fill(index + 0.5))
-      await wait(1200)
+      await until(jump)
       return held.length
     })
 
-    const jumps = lines.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[heap-jump]'))
-    expect(jumps[0]).toMatch(
+    expect(jump()).toMatch(
       /^\[heap-jump\] heap [\d,]+ MB, up [\d,]+ MB in \d+ s from [\d,]+ MB; grown: large objects \+/,
     )
-    expect(jumps[0]).toMatch(/in flight, newest first: mcp get_frame canvas=canvas-big \(\d+ ms\)/)
+    expect(jump()).toMatch(/in flight, newest first: mcp get_frame canvas=canvas-big \(\d+ ms\)/)
   })
 })
