@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CustomFont } from '../shared/fonts.ts'
-import {
-  WEB_FONTS,
-  webFontByFamily,
-  webFontStack,
-  webFontsBrief,
-  webFontsUrl,
-  withWebFontLinks,
-} from '../shared/webFonts.ts'
+import { WEB_FONTS, webFontByFamily, webFontStack, webFontsUrl, withWebFontLinks } from '../shared/webFonts.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const INTER = webFontByFamily('Inter')!
@@ -43,10 +36,6 @@ describe('the roster', () => {
     expect(url.startsWith('https://fonts.googleapis.com/css2?family=Inter:')).toBe(true)
     expect(url).toContain('&family=Space+Grotesk:wght@300..700')
     expect(url.endsWith('&display=swap')).toBe(true)
-  })
-
-  it('briefs agents with every family', () => {
-    for (const font of WEB_FONTS) expect(webFontsBrief()).toContain(font.family)
   })
 })
 

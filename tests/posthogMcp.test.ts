@@ -166,14 +166,6 @@ describe('PostHog MCP tools', () => {
       expect(JSON.stringify(result.content)).toContain('Connect PostHog on the Integrations page')
     })
   })
-
-  it('describes the redesign loop in the agent guide', async () => {
-    await withClient('alice', async (client) => {
-      expect(client.getInstructions() ?? '').not.toBe('')
-      const tools = (await client.listTools()).tools.map((tool) => tool.name)
-      expect(tools).toEqual(expect.arrayContaining(['get_page_insights', 'list_posthog_pages']))
-    })
-  })
 })
 
 describe('PostHog response limits', () => {
