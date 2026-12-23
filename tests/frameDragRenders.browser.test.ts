@@ -5,23 +5,18 @@ import { nextFrames, pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 import { countRenders, renderCount, resetRenderCounts } from './renderCounts'
 
-/* a drag replaces the canvas in the store on every step: the editor page reads
-   none of it that a move changes, and the Layers rail shows no frame's box
-   (.context/CODESTYLE.md#react-and-the-store), so neither draws again while
-   the Inspector, which shows the box, follows the frame */
-describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a frame drag', () => {
+/* The editor page's own actions on the frames as they are now: the prototype player's start, which
+   follows moves and hides without the page drawing again, and the outline of a hidden frame. That a
+   frame drag renders neither the page nor the Layers rail is in canvasRenders.browser.test.ts. */
+describe.skipIf(!findBrowserPath())('the editor page on frame changes', () => {
   const pages = pagePerTest()
   let page: Page
   beforeEach(async () => {
     page = await pages.open()
     page.setDefaultTimeout(10_000)
     await page.setViewport({ width: 1400, height: 900 })
-    await countRenders(page, {
-      /* the image picker's input, which the page holds a ref to */
-      CanvasPage: 'input[accept="image/*,.svg,.pdf,application/pdf"]',
-      /* the rail's first row: the frame in front, not the one dragged */
-      LayersRow: '[role="treeitem"]',
-    })
+    /* the image picker's input, which the page holds a ref to */
+    await countRenders(page, { CanvasPage: 'input[accept="image/*,.svg,.pdf,application/pdf"]' })
     await openCanvasPage(page, [
       canvasFrame({ id: 'a', name: 'A', x: 0, y: 0, width: 200, height: 150 }),
       canvasFrame({ id: 'b', name: 'B', x: 260, y: 0, width: 200, height: 150 }),
@@ -38,7 +33,6 @@ describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a fr
       },
       name,
     )
-  const inspectorX = () => page.$eval('[aria-label="X position"]', (el) => Number((el as HTMLInputElement).value))
 
   it('uses the latest positions at activation and the current selection on the shortcut', async () => {
     const play = 'button[aria-label="Present prototype"]'
@@ -120,30 +114,5 @@ describe.skipIf(!findBrowserPath())('the editor page and the Layers rail on a fr
     expect(await page.$eval('.stage .outline-dashed', (el) => el.parentElement?.textContent)).toContain('C')
     await rows[1]!.click()
     await page.waitForSelector('.stage .outline-dashed', { hidden: true })
-  })
-
-  it('renders neither while a frame moves, and the Inspector follows it', async () => {
-    /* a click on the frame's name selects it and opens the Inspector */
-    const at = await titleOf('B')
-    await page.mouse.click(at.x, at.y)
-    await page.waitForSelector('[aria-label="X position"]')
-    expect(await inspectorX()).toBe(260)
-    await nextFrames(page)
-    await resetRenderCounts(page)
-
-    await page.mouse.down()
-    for (let step = 1; step <= 5; step++) {
-      await page.mouse.move(at.x + step * 20, at.y + step * 10)
-      await nextFrames(page)
-    }
-    expect((await titleOf('B')).x).toBeGreaterThan(at.x)
-    expect(await inspectorX()).toBeGreaterThan(260)
-    expect(await renderCount(page, 'CanvasPage')).toBe(0)
-    expect(await renderCount(page, 'LayersRow')).toBe(0)
-    await page.mouse.up()
-
-    /* the count does see a render: selecting the row's frame is one */
-    await page.click('[role="treeitem"]')
-    await page.waitForFunction(() => (window.renderCounts.LayersRow ?? 0) > 0)
   })
 })
