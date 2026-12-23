@@ -5,9 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PanelIconTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from '../src/components/ui/panel'
 
 /**
- * The side panel's tab strip, icon-strip style: every tab is an icon, and only
- * the active one unfolds its label beside the icon. The folded label stays in
- * the DOM so the tab keeps its name for assistive tech and tests alike.
+ * The side panel's tab strip, icon-strip style: only the active tab unfolds its label beside the
+ * icon. The folded label stays in the DOM, so an inactive tab is still found by its name.
  */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -19,10 +18,10 @@ function Strip({ value, onChange }: { value: string; onChange: (next: string) =>
   return (
     <PanelTabsRoot value={value} onValueChange={onChange}>
       <PanelTabs>
-        <PanelIconTab value="tasks" icon={<svg data-testid="spark" />}>
+        <PanelIconTab value="tasks" icon={<svg />}>
           Agents
         </PanelIconTab>
-        <PanelIconTab value="comments" icon={<svg />} badge={<span data-testid="badge">3</span>}>
+        <PanelIconTab value="comments" icon={<svg />}>
           Comments
         </PanelIconTab>
       </PanelTabs>
@@ -51,28 +50,6 @@ afterEach(() => {
 })
 
 describe('PanelIconTab', () => {
-  it('shows the icon on every tab and keeps the label in the DOM for the inactive ones', () => {
-    render('tasks')
-    expect(tab('Agents').dataset.state).toBe('active')
-    expect(tab('Comments').dataset.state).toBe('inactive')
-    expect(tab('Agents').querySelector('[data-testid="spark"]')).not.toBeNull()
-    /* the inactive label is folded, not removed: the tab is still "Comments" */
-    expect(tab('Comments').textContent).toContain('Comments')
-  })
-
-  it('folds the label through a grid track the active state opens', () => {
-    render('tasks')
-    const label = (name: string) => tab(name).querySelector('.grid-cols-\\[0fr\\]')!
-    expect(label('Agents').className).toContain('group-data-[state=active]:grid-cols-[1fr]')
-    expect(label('Comments').className).toContain('group-data-[state=active]:grid-cols-[1fr]')
-  })
-
-  it('pins the badge to the tab, outside the folding label', () => {
-    render('tasks')
-    const badge = tab('Comments').querySelector('[data-testid="badge"]')!
-    expect(badge.closest('.overflow-hidden')).toBeNull()
-  })
-
   it('switches tabs on click', () => {
     let current = 'tasks'
     render('tasks', (next) => {

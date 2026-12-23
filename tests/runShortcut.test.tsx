@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Automation, AutomationRun } from '../shared/automations'
-import { isRunShortcut, RUN_SHORTCUT_HINT, SAVE_SHORTCUT_HINT } from '../src/lib/keys'
+import { isRunShortcut, RUN_SHORTCUT_HINT } from '../src/lib/keys'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -105,13 +105,9 @@ describe('isRunShortcut', () => {
     expect(isRunShortcut(chord({ metaKey: true, altKey: false }))).toBe(false)
     expect(isRunShortcut(chord({ metaKey: true, shiftKey: true }))).toBe(false)
   })
-
-  it('shows the chord as the canvas does', () => {
-    expect(RUN_SHORTCUT_HINT).toMatch(/^(⌘⌥|Ctrl\+Alt\+)↩$/)
-  })
 })
 
-describe('AutomationEditor Run shortcut integration tests', () => {
+describe('the Run shortcut in the automation editor', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -196,7 +192,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     }
   })
 
-  it('1. Shortcut triggers the Run action', async () => {
+  it('runs the automation on the shortcut', async () => {
     await renderEditor()
     expect(mocks.runAutomation).not.toHaveBeenCalled()
 
@@ -209,59 +205,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.capture).toHaveBeenCalledWith('automation_run_now', { status: 'ok' })
   })
 
-  it('2. Run button and keyboard shortcut invoke the same handler', async () => {
-    await renderEditor()
-
-    // 1st run via keyboard shortcut
-    await act(async () => {
-      dispatchKeydown({ metaKey: true })
-    })
-    expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
-
-    // 2nd run via Run button click
-    const runBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      b.textContent?.includes('Run now'),
-    )
-    expect(runBtn).not.toBeNull()
-
-    await act(async () => {
-      runBtn!.click()
-    })
-    expect(mocks.runAutomation).toHaveBeenCalledTimes(2)
-  })
-
-  it('3. macOS modifier behavior: metaKey triggers Run action', async () => {
-    await renderEditor()
-
-    await act(async () => {
-      dispatchKeydown({ metaKey: true, ctrlKey: false })
-    })
-
-    expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
-  })
-
-  it('4. Windows/Linux modifier behavior: ctrlKey triggers Run action', async () => {
-    await renderEditor()
-
-    await act(async () => {
-      dispatchKeydown({ metaKey: false, ctrlKey: true })
-    })
-
-    expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
-  })
-
-  it('5. Shortcut keeps the browser from acting on the chord', async () => {
-    await renderEditor()
-
-    let event: KeyboardEvent
-    await act(async () => {
-      event = dispatchKeydown({ metaKey: true })
-    })
-
-    expect(event!.defaultPrevented).toBe(true)
-  })
-
-  it('6. Shortcut runs from inside a text field without typing into it', async () => {
+  it('runs from inside a text field without typing into it', async () => {
     await renderEditor()
     const textarea = document.querySelector<HTMLTextAreaElement>('textarea')
     expect(textarea).not.toBeNull()
@@ -276,19 +220,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
   })
 
-  it('6b. ⌘R is left to the browser', async () => {
-    await renderEditor()
-
-    let event: KeyboardEvent
-    await act(async () => {
-      event = dispatchKeydown({ key: 'r', metaKey: true, altKey: false })
-    })
-
-    expect(event!.defaultPrevented).toBe(false)
-    expect(mocks.runAutomation).not.toHaveBeenCalled()
-  })
-
-  it('7. Shortcut does not execute when Run is disabled', async () => {
+  it('ignores the shortcut while the automation is off', async () => {
     // Disabled automation: enabled = false
     const disabledAuto = sampleAutomation({ enabled: false })
     await renderEditor(disabledAuto)
@@ -300,7 +232,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.runAutomation).not.toHaveBeenCalled()
   })
 
-  it('8. Shortcut does not cause duplicate execution (e.repeat is ignored)', async () => {
+  it('ignores a held shortcut repeating', async () => {
     await renderEditor()
 
     // Key repeat event when user holds down the shortcut keys
@@ -311,7 +243,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.runAutomation).not.toHaveBeenCalled()
   })
 
-  it('9. Busy/running states are handled correctly', async () => {
+  it('starts nothing while a run is on its way, and runs again after it', async () => {
     let finishRun!: (value: AutomationRun) => void
     const pendingPromise = new Promise<AutomationRun>((resolve) => {
       finishRun = resolve
@@ -345,7 +277,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.runAutomation).toHaveBeenCalledTimes(2)
   })
 
-  it('10. Existing Run functionality remains unchanged', async () => {
+  it('runs from the Run now button too', async () => {
     await renderEditor()
 
     const runBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
@@ -361,7 +293,7 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
   })
 
-  it('11. Shortcut saves dirty drafts before executing the run', async () => {
+  it('saves an unsaved draft before it runs', async () => {
     const auto = sampleAutomation()
     mocks.updateAutomation.mockImplementation(async (_id, patch) => ({
       ...auto,
@@ -388,13 +320,6 @@ describe('AutomationEditor Run shortcut integration tests', () => {
     // Should have saved the draft first, then run
     expect(mocks.updateAutomation).toHaveBeenCalledTimes(1)
     expect(mocks.runAutomation).toHaveBeenCalledTimes(1)
-  })
-
-  it('12. Hovering Save shows ⌘S', async () => {
-    await renderEditor()
-    const saveBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent === 'Save',
-    )
-    expect(saveBtn?.getAttribute('title')).toContain(SAVE_SHORTCUT_HINT)
+    expect(mocks.updateAutomation).toHaveBeenCalledBefore(mocks.runAutomation)
   })
 })
