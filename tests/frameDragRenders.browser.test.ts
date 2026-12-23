@@ -69,6 +69,11 @@ describe.skipIf(!findBrowserPath())('the editor page on frame changes', () => {
     await nextFrames(page)
     await page.tap(actions)
     const row = await page.waitForSelector('button::-p-text(Present the prototype)')
+    /* tap() measures the row and then touches that point, so while the sheet still slides up the touch
+       lands on the row below, Settings, and leaves the canvas */
+    await page.$eval('[data-slot="sheet-content"]', async (sheet) => {
+      await Promise.all(sheet.getAnimations().map((slide) => slide.finished))
+    })
     await row!.tap()
     await page.waitForSelector('[data-proto-screen="b"]')
   })
