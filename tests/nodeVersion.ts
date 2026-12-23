@@ -22,7 +22,7 @@ function atLeast(running: Version, wanted: Version): boolean {
 }
 
 /** What is wrong with running the suite on `running` when .node-version says `wanted`, or null. */
-export function nodeVersionProblem(wanted: string, running: string): string | null {
+function nodeVersionProblem(wanted: string, running: string): string | null {
   const want = parse(wanted)
   const have = parse(running)
   if (!want || !have) return null
