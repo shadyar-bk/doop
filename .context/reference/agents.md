@@ -457,13 +457,12 @@ page: [INDEX.md](INDEX.md).
   version awaits the database and a write landing in that gap would make an earlier answer
   describe a design the restore never replaced. `wrapMcpServer`
   (`server/mcp.ts`, after `loadToolTargets` so a call's canvas is loaded, before any
-  `registerTool`) adds the `pass_on_user_reaction` tool and a paragraph after Doop's own instructions.
-  It records tool names, durations and outcomes. MCP traces and recent calls omit arguments, results
-  and error text. Explicit reports and reactions still carry the message. Doop's own reporting
-  tools stay enabled (`reportTools: false`). Each MCP server has its own session id, recent calls
-  and last canvas, even when two connections share an account and client name. A reaction can use
-  the same server's last canvas for `AGENT_WORK_FRESH_MS`. Stateless HTTP builds a new server per
-  request, so a reaction there cannot inherit a canvas from an earlier request.
+  `registerTool`) records tool names, durations and outcomes. MCP traces and recent calls omit
+  arguments, results and error text. Each server has its own session id and recent calls, even
+  when two connections share an account and client name. The current call's canvas or frame
+  supplies the work item. Doop keeps its own `report_issue` and `share_feedback` tools
+  (`reportTools: false`). Setting `reactionTool: false` disables the SDK's tool and instructions
+  for forwarding user reactions from MCP chats.
   Set `GLASSRAY_API_KEY` to enable signals and optionally `GLASSRAY_ENDPOINT` to choose the
   endpoint. Tests blank both (`tests/setup.ts`, `tests/harness.ts`). `glassraySignals.test.ts`
   covers connection isolation and captured MCP payloads. `glassrayNoise.test.ts` covers sweeps

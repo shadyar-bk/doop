@@ -19,6 +19,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - Express 5.3 - HTTP server framework in `server/`: a rejected async handler reaches the error handlers, and route
   paths use path-to-regexp 8 syntax (a named wildcard, `/{*splat}`; no `?`, `(` or regex in a path string).
 - React 19.3.1 - UI framework in `src/`, a Vite SPA with its entry at `index.html`.
+- `@fontsource-variable/inter` 5.3.2 - self-hosted UI font, with the package's Unicode ranges copied into `src/fonts.css`.
 - react-colorful 5.9 - the shared color spectrum in `src/components/ui/property-field.tsx`.
 - Zustand 5.1 - client-side state management.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.24.1 - accessible UI primitives
@@ -35,7 +36,7 @@ everything else goes: [INDEX.md](INDEX.md#where-new-documentation-goes).
 - `zod` 4.x - request, tool and config shapes; one copy shared with the MCP SDK ([reference/agents.md](reference/agents.md), Shared tool shapes).
 - `postcss` 8 + `postcss-safe-parser` + `postcss-selector-parser` - read a component's CSS (`shared/componentCss.ts`;
   [reference/components-and-tokens.md](reference/components-and-tokens.md)).
-- `puppeteer-core` 26.1.0 - drives the server-side headless Chromium (frame images, screenshots, exports, website
+- `puppeteer-core` 26.2.0 - drives the server-side headless Chromium (frame images, screenshots, exports, website
   imports), local or remote over CDP (`server/renderBrowser.ts`; [reference/operations.md](reference/operations.md)).
 - `pdf-lib` 1.17.1 - joins the per-frame pages of the vector PDF export (`server/pdfExport.ts`).
 - Ghostscript 10.05+ - CMYK PDF/X export (see [import-export](reference/import-export.md)).
@@ -81,7 +82,8 @@ One line each; the reference page has the detail.
   [reference/frame-storage.md](reference/frame-storage.md)
 - A tag goes into a frame's head or body through `placeInHead` / `bodySlots` (`shared/htmlSlots.ts`), never a search
   for `<head`, which also finds `<header>` and comments. [reference/frame-storage.md](reference/frame-storage.md)
-- Agent writes that add base64 `data:` URIs or long base64 blocks are refused (`shared/inlineData.ts`).
+- Browser saves and imports move new base64 images and fonts to asset URLs (`server/frameAssets.ts`).
+  What can't move stays in a person's own save and is refused from anyone else (`shared/inlineData.ts`).
   [reference/frame-storage.md](reference/frame-storage.md)
 - A canvas with `frame_store = 'actor'` keeps its frames in its actor, which writes it from its birth.
   [reference/canvas-actors.md](reference/canvas-actors.md), [reference/actor-writes.md](reference/actor-writes.md)

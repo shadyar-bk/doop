@@ -34,6 +34,11 @@ const MIME_EXT = {
 
 type AssetMime = keyof typeof MIME_EXT
 
+export function imageType(buf: Buffer) {
+  const mime = sniffMime(buf)
+  return mime && { mime, ext: MIME_EXT[mime] }
+}
+
 /** The description worker sends a JPEG preview of these raster formats to the model. */
 export const DESCRIBABLE_IMAGE_MIMES: readonly string[] = [
   'image/png',
@@ -149,24 +154,41 @@ export async function createAsset(
 ): Promise<AssetMeta> {
   if (buf.length === 0) throw new Error('empty file')
   if (buf.length > limit.bytes) throw new Error(limit.message(buf.length))
-  const mime = sniffMime(buf)
-  if (!mime) throw new Error('unsupported file type — png, jpg, webp, avif, gif and svg are accepted')
-  return storeAsset(buf, { mime, ext: MIME_EXT[mime] }, meta)
+  const type = imageType(buf)
+  if (!type) throw new Error('unsupported file type — png, jpg, webp, avif, gif and svg are accepted')
+  return storeAsset(buf, type, meta)
 }
+
+type Upload = { canvasId?: string; ownerId?: string; uploadedBy: string }
 
 /** Store bytes whose type the caller has already established (images via
  *  createAsset, fonts via server/fonts.ts) under a fresh /a/ id. */
-export async function storeAsset(
-  buf: Buffer,
-  type: { mime: string; ext: string },
-  meta: { canvasId?: string; ownerId?: string; uploadedBy: string },
-): Promise<AssetMeta> {
-  const { mime, ext } = type
-  const id = nanoid(10)
+export async function storeAsset(buf: Buffer, type: { mime: string; ext: string }, meta: Upload): Promise<AssetMeta> {
+  const asset = { id: nanoid(10), mime: type.mime, ext: type.ext, size: buf.length }
+  await writeAsset(buf, asset, meta)
+  return asset
+}
+
+/** Imported files have stable, canvas-scoped IDs. Replays, pages sharing
+ * a font and concurrent captures can reuse the same immutable object. */
+export async function storeInlineAssets(files: Map<string, { asset: AssetMeta; buf: Buffer }>, meta: Upload) {
+  const existing = await db
+    .select({ id: t.assets.id })
+    .from(t.assets)
+    .where(inArray(t.assets.id, [...files.keys()]))
+  const known = new Set(existing.map((row) => row.id))
+  const pending = [...files.values()].filter(({ asset }) => !known.has(asset.id))
+  for (let i = 0; i < pending.length; i += 4) {
+    await Promise.all(pending.slice(i, i + 4).map(({ buf, asset }) => writeAsset(buf, asset, meta, true)))
+  }
+}
+
+async function writeAsset(buf: Buffer, asset: AssetMeta, meta: Upload, inline = false) {
+  const { id, mime, ext } = asset
   /* object first, row second: an orphaned object is swept later, but a row
      without bytes would serve 404s forever */
   await storage.putObject(`${id}.${ext}`, buf, mime)
-  await db.insert(t.assets).values({
+  const insert = db.insert(t.assets).values({
     id,
     canvasId: meta.canvasId ?? null,
     /* Stable authenticated uploader ID; uploadedBy is only a display name. */
@@ -176,11 +198,16 @@ export async function storeAsset(
     size: buf.length,
     uploadedBy: meta.uploadedBy,
     createdAt: Date.now(),
+    // Moving files out of captured markup must not trigger model calls or billing.
+    describeSkipped: inline && isDescribableImage(mime) ? 'inline' : null,
   })
-  const asset = { id, mime, ext, size: buf.length }
+  if (inline) {
+    await insert.onConflictDoNothing()
+    return
+  }
+  await insert
   if (meta.canvasId && isDescribableImage(mime))
     emitCanvasEvent(meta.canvasId, { type: 'asset.stored', asset: { ...asset, canvasId: meta.canvasId } })
-  return asset
 }
 
 /** Only a standalone image layer is reference material; detached designs also

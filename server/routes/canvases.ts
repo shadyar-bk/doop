@@ -1,4 +1,5 @@
 import { compactBrowserPage } from '../browserSource.ts'
+import { sendCanvas } from '../canvasJson.ts'
 import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
@@ -176,7 +177,7 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (!role) return res.status(403).json({ error: ROLE_DENIED.view })
     const c = store.getCanvas(req.params.id)
     if (!c) return res.status(404).json({ error: 'not found' })
-    res.json({
+    await sendCanvas(res, {
       ...withWireComponents(c),
       role,
       approver,

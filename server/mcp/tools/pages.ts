@@ -47,8 +47,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     'set_page_background',
     {
       title: 'Set a page background color',
-      description:
-        "Paint one page's canvas a color of its own, as Figma's page background does: everyone viewing that page sees frames on that color instead of the theme paper. Pass color null to go back to the theme paper. Pages report it as `background` in get_canvas.",
+      description: 'Set a page background hex color, or null for the default theme paper.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -76,8 +75,7 @@ export function registerPageTools(server: McpServer, ctx: ToolContext): void {
     'set_canvas_thumbnail',
     {
       title: 'Set the canvas thumbnail',
-      description:
-        'Pick the frame people see for this canvas on their dashboards and in search, as Figma\'s "Set as thumbnail" does: your strongest direction, the finished cover. Pass frame_id null to go back to the default, the first suitable frame on the first nonempty page. get_canvas reports it as `thumbnailFrameId`.',
+      description: 'Set the canvas preview thumbnail frame, or null for the default.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),

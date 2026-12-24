@@ -36,7 +36,7 @@ import * as actions from './actions.ts'
 import { componentReuseNotes, componentSystemNotes, frameReuseNotes } from './reuseNotes.ts'
 import { store } from './store.ts'
 import type { Surface } from '../shared/inlineData.ts'
-import { inlineDataRefusal } from './inlineData.ts'
+import { componentMarkup, componentUpdateFields, inlineDataRefusal, submittedText } from './inlineData.ts'
 import { optional, WorkBudgetError } from './workBudget.ts'
 import { transaction } from './journal.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
@@ -532,6 +532,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     description:
       'Edit linked instances in a single frame. Inspect each binding with get_frame or get_frame_html. Send up to 20 property_edit, slot_edit, part_edit, child_swap, part_reset or instance_reset entries together. Retry with the same bindings and order. Send a rich slot replacement (override_edit), slot_owner_reset or instance_detach alone. Use part_edit for unbound text or one style declaration. Use child_swap to replace a keyed child and clear its assignments. Detach preserves its appearance and keeps nested children linked.',
     readOnly: false,
+    destructive: true,
     shape: {
       frame_id: FRAME_ID,
       instances: z
@@ -766,6 +767,7 @@ export const COMPONENT_TOOLS: ComponentTool[] = [
     description:
       "Share this canvas's components with every canvas in its workspace. Publishing snapshots them: other canvases use the published state, never work in progress, and a canvas already using one sees library_update_available and pulls it when it chooses, so publishing changes no other canvas by itself. The result's used_by lists the canvases using this library and which components each still has to pull (sync_component there, or update_library_everywhere when the human asks for the change on every canvas). Without components, everything this canvas owns is published; with them, only those (each with what it is built from). unpublish=true stops sharing instead (the named components, or all); canvases using them keep their definition and every instance. Publish when the human asks for it in any words (make this available to the team, share it with our other canvases), not on your own initiative: it is how a team's design system reaches their other canvases. Needs a canvas in a workspace on the Team plan, and a workspace can keep publishing to its owner and admins; when it is refused for either reason, tell the human rather than working around it.",
     readOnly: false,
+    destructive: true,
     shape: {
       components: z.array(z.string()).optional().describe('Component names or ids; omit for all'),
       unpublish: z.boolean().optional().describe('Stop sharing instead of publishing'),
@@ -834,38 +836,6 @@ async function readableConsumers(canvas: Canvas, canRead: ToolContext['canRead']
   return () => consumersAmong(canvas, inWorkspace).filter((consumer) => readable.has(consumer.canvas_id))
 }
 
-/** Every string a call submits (markup, css, find/replace, prop values), for the base64 check. */
-function submittedText(value: unknown): string {
-  if (typeof value === 'string') return value
-  if (Array.isArray(value)) return value.map(submittedText).join('\n')
-  if (value && typeof value === 'object') return Object.values(value).map(submittedText).join('\n')
-  return ''
-}
-
-/** What the call's targets already hold: the component (its stored template, styles and head, and
- *  its main frame) and the frame it writes to. Carrying those over is not a new upload. */
-function currentMarkup(input: Record<string, unknown>, context: ToolContext): string {
-  const parts: string[] = []
-  const html = (frameId: unknown) => {
-    if (typeof frameId !== 'string') return
-    try {
-      const frame = store.getFrame(frameId)
-      if (frame?.canvasId === context.canvas.id) parts.push(frame.html)
-    } catch {
-      /* not loaded: nothing to compare against */
-    }
-  }
-  if (typeof input.component === 'string') {
-    const def = findComponent(context.canvas.id, input.component)
-    if (def) {
-      parts.push(def.template, def.css, def.rawCss, ...def.head)
-      html(def.mainFrameId)
-    }
-  }
-  html(input.frame_id)
-  return parts.join('\n')
-}
-
 /** Run a tool's handler, turning a ComponentError into a message the agent can act on. */
 export async function runComponentTool(
   name: string,
@@ -874,7 +844,11 @@ export async function runComponentTool(
 ): Promise<{ ok: true; result: ToolResult } | { ok: false; error: string }> {
   const tool = COMPONENT_TOOLS.find((candidate) => candidate.name === name)
   if (!tool) return { ok: false, error: `unknown tool ${name}` }
-  const inline = inlineDataRefusal(submittedText(input), currentMarkup(input, context), context.surface)
+  const inline = inlineDataRefusal(
+    submittedText(name === 'update_component' ? componentUpdateFields(input) : input),
+    () => componentMarkup(context.canvas.id, input.component, input.frame_id),
+    context.surface,
+  )
   if (inline) return { ok: false, error: inline }
   /* the canvas the tool was called on is loaded by its caller, and the one imported from here:
      nothing to import without it. A tool that reads other canvases' components (a library

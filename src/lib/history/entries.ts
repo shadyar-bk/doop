@@ -10,6 +10,8 @@ export type Snapshot = Pick<
   'canvasId' | 'pageId' | 'name' | 'html' | 'x' | 'y' | 'width' | 'height' | 'hidden' | 'locked' | 'z' | 'rotation'
 >
 
+export type Replacement = { cleanup: Pick<Frame, 'id' | 'updatedAt'>[] }
+
 export type Entry =
   | {
       type: 'property'
@@ -47,7 +49,7 @@ export type Entry =
       before: string | null
       after: string | null
     }
-  | { type: 'create'; frameId: string; snapshot: Snapshot; version?: number }
+  | { type: 'create'; frameId: string; snapshot: Snapshot; version?: number; cameBack?: Recreation[] }
   /* frames restacked together (the Layers panel renumbering a page): saved
      as one request, so undo and redo change the order whole or not at all */
   | { type: 'stack'; canvasId: string; before: StackWrite[]; after: StackWrite[] }
@@ -55,12 +57,12 @@ export type Entry =
   | { type: 'guide'; canvasId: string; before: CanvasGuide | null; after: CanvasGuide | null }
   /* a page's canvas color set (after), changed or cleared (after null) */
   | { type: 'page-background'; canvasId: string; pageId: string; before: string | null; after: string | null }
-  | { type: 'delete'; frameId: string; snapshot: Snapshot; version?: number }
+  | { type: 'delete'; frameId: string; snapshot: Snapshot; version?: number; cameBack?: Recreation[] }
   /* Destination first, then source removal; reverse that order on undo so
      a failed request can never remove the only copy of a drawing. */
   /* `guarded`: undo and redo refuse once a frame they would overwrite or
      delete was saved by someone else since this history last wrote it */
-  | { type: 'transfer'; canvasId: string; entries: Entry[]; guarded?: boolean }
+  | { type: 'transfer'; canvasId: string; entries: Entry[]; guarded?: boolean; replacement?: Replacement }
   /* one multi-frame action (a group move, a group delete): undone and
      redone as a unit. An `ordered` group's members depend on each other (a
      page and the frames on it), so they run one after another: forward on
@@ -68,4 +70,12 @@ export type Entry =
   | { type: 'group'; entries: Entry[]; ordered?: boolean }
 
 export type Command<T extends Entry['type']> = Extract<Entry, { type: T }>
+
+/** A frame made again, and the id it had before, which links to it still name. An entry's `cameBack`
+ *  are those of its group that were made again when it could not be: to be linked with it once it is. */
+export interface Recreation {
+  entry: Command<'create' | 'delete'>
+  sourceId: string
+}
+
 export const isConflict = (err: unknown) => (err as { status?: unknown } | null)?.status === 409

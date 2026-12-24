@@ -233,7 +233,7 @@ export function registerExportTools(server: McpServer, ctx: ToolContext): void {
     {
       title: 'Export one layer of a frame as an image',
       description:
-        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
+        "Export a layer as PNG or JPG by element_id or CSS selector (first match). The image includes the background within the layer's bounds. Returns public URLs that re-render when the frame changes.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import packageJson from '../package.json' with { type: 'json' }
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { REACTION_TOOL, wrapMcpServer } from '@glassray/signals/mcp'
+import { wrapMcpServer } from '@glassray/signals/mcp'
 /* starts the Glassray SDK before wrapMcpServer below hands it anything */
-import { AGENT_WORK_FRESH_MS, signalsEnabled } from './glassray.ts'
+import { signalsEnabled } from './glassray.ts'
 import type { Request, Response } from 'express'
 import { store } from './store.ts'
 import { registerFramePreview } from './chatgptApp.ts'
@@ -48,27 +48,20 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   const ctx = createToolContext(owner, ownerId, clientName)
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
   loadToolTargets(server)
-  /* Glassray (server/glassray.ts) — after loadToolTargets, so a tool call's
-     canvas is loaded before the context below reads it, and before any
-     registerTool, so every tool is covered. Doop has its own report tools,
-     so it adds none of its own; `pass_on_user_reaction` (the default) stays,
-     for the person's words an agent is told to hand on. Each request builds
-     its own server, so only the first sees the handshake: the client name
-     handleMcpRequest remembered is passed in instead. */
+  // Install the wrapper after loadToolTargets so it can read the canvas for each call.
   if (signalsEnabled()) {
-    // Two connections may share both the user and the client name. Keep the
-    // canvas and the SDK's recent calls local to this server. A new stateless
-    // request has no reliable link to the caller's previous conversation.
+    // Connections can share both the owner and the client name. Isolate their recent calls.
     const session = randomUUID()
-    let last: { canvasId: string; at: number } | undefined
     wrapMcpServer(server, {
       product: 'Doop',
+      // Keep Doop's own reports and omit the SDK tool that forwards chat reactions.
       reportTools: false,
+      reactionTool: false,
       ownReportTool: 'report_issue',
       ownIdeaTool: 'share_feedback',
       // Arguments and results can contain a whole design or imported file.
       toolCalls: { selfReport: false, content: { arguments: () => undefined, result: () => undefined } },
-      context: ({ tool, args }) => {
+      context: ({ args }) => {
         const given = (args ?? {}) as Record<string, unknown>
         const frameId =
           typeof given.frame_id === 'string'
@@ -76,11 +69,7 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
             : Array.isArray(given.frame_ids) && typeof given.frame_ids[0] === 'string'
               ? given.frame_ids[0]
               : undefined
-        const named = typeof given.canvas_id === 'string' ? given.canvas_id : store.getFrame(frameId ?? '')?.canvasId
-        if (named && ownerId) last = { canvasId: named, at: Date.now() }
-        const canvasId =
-          named ??
-          (tool === REACTION_TOOL && last && Date.now() - last.at <= AGENT_WORK_FRESH_MS ? last.canvasId : undefined)
+        const canvasId = typeof given.canvas_id === 'string' ? given.canvas_id : store.getFrame(frameId ?? '')?.canvasId
         return {
           session,
           ...(ownerId ? { user: ownerId } : {}),

@@ -396,8 +396,19 @@ describe.skipIf(!!sqliteUnavailable)('a stream command run by the server and as 
       ok: false,
       inline: expect.stringMatching(/^Refused, this chunk was not written:/),
     })
-    /* a person's chunk is not checked */
-    expectSameFrame(await chunk(id, `<img src="data:image/png;base64,${base64(64)}">`, {}, human), id)
+    const browser = await chunk(id, `<img src="data:image/png;base64,${base64(64)}">`, {}, human)
+    expect(browser.actor).toMatchObject({ ok: false, inline: [{ mime: 'image/png' }] })
+    expect(browser.server).toMatchObject({ name: 'WriteRefusedError', message: expect.stringContaining('base64') })
+  })
+
+  it('counts wrapped base64 across the boundary of a browser stream', async () => {
+    const id = newFrame('Wrapped')
+    const lines = (base64(64) + '\n').repeat(63)
+    expectSameFrame(await chunk(id, `${OPEN}<pre>${lines}`, { start: true }, human), id)
+    expectSameFrame(await chunk(id, base64(48), {}, human), id)
+    const completing = await chunk(id, base64(16), {}, human)
+    expect(completing.actor).toMatchObject({ ok: false, inline: [{ mime: 'embedded/base64' }] })
+    expect(completing.server).toMatchObject({ name: 'WriteRefusedError' })
   })
 
   it('carries over inline data the design it replaced held', async () => {

@@ -1,6 +1,7 @@
 import { rememberBrowserSource } from './browserSource.ts'
 import { renderNotices } from './componentRenderReports.ts'
 import { createHash } from 'node:crypto'
+import { slotsOf } from '../shared/componentEngine.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import { isDeleted, isHollow, renderRevOf } from '../shared/components.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -8,10 +9,11 @@ import { componentsUsedBy } from '../shared/frameCompose.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import { restingHtml } from '../shared/frameRest.ts'
 import { readStored, wakingHtml } from '../shared/frameWake.ts'
+import { sameStored } from '../shared/slotKeys.ts'
 import type { Frame } from '../shared/types.ts'
 import { env } from './env.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
-import { htmlOverview, resident, setResidentSource } from './frameHtml.ts'
+import { resident, setResidentSource } from './frameHtml.ts'
 import { runOperation } from './workBudget.ts'
 
 const digest = (text: string) => createHash('sha256').update(text, 'utf16le').digest('hex')
@@ -28,17 +30,18 @@ function reader(canvasId: string, frameId: string, source: SourceHtml, defs: Com
     })
 }
 
-/** Keep the compatibility view when the document is mixed, recovered,
- * exceeds the verification budget, or needs anything besides its source
- * and the current definitions to reproduce the exact loaded bytes. */
-export function retainCompactRead(frame: Frame, stored: string, view: string, defs: readonly ComponentDef[]) {
-  const { canvasId, id } = frame
-  if (!env.DOOP_COMPACT_FRAME_STORAGE) return
-  if (view.length >= WORKER_THRESHOLD) {
-    rememberBrowserSource(frame, stored)
-    return
-  }
+/** Return indices into the exact snapshot that rendered the frame. Only the
+ * main thread owns live definitions and can install a getter over them. */
+export function verifyCompactRead(
+  canvasId: string,
+  id: string,
+  stored: string,
+  view: string,
+  defs: readonly ComponentDef[],
+) {
   if (
+    !env.DOOP_COMPACT_FRAME_STORAGE ||
+    view.length >= WORKER_THRESHOLD ||
     stored.length >= WORKER_THRESHOLD ||
     !stored.includes('<doop-use ') ||
     stored.includes(DOOP_ATTR.instance) ||
@@ -47,23 +50,37 @@ export function retainCompactRead(frame: Frame, stored: string, view: string, de
   )
     return
   try {
-    const verified = runOperation('verify resident frame ' + id, canvasId, () => {
+    return runOperation('verify resident frame ' + id, canvasId, () => {
       const used = componentsUsedBy(view, defs)
       if (
         !used.length ||
         used.some((def) => isHollow(def) || isDeleted(def) || def.template.length >= WORKER_THRESHOLD)
       )
         return
-      const source = restingHtml(view, used)
-      if (source !== stored || wakingHtml(source, used, id) !== view) return
-      const expected = digest(view)
-      return { source, expected, used, read: reader(canvasId, id, source, used, expected) }
+      const source = stored as SourceHtml
+      if (!sameStored(restingHtml(view, used), source) || wakingHtml(source, used, id) !== view) return
+      return { source, expected: digest(view), indices: used.map((def) => defs.indexOf(def)) }
     })
-    if (verified)
-      setResidentSource(frame, verified.source, verified.read, htmlOverview(view), verified.expected, verified.used)
   } catch {
     // Verification is optional. The frame is already loaded and readable.
   }
+}
+
+/** Page loads have already checked the expansion on the worker. A standalone
+ * read does its own check. Keep the compatible view if verification failed. */
+export function retainCompactRead(
+  frame: Frame,
+  stored: string,
+  view: string,
+  defs: readonly ComponentDef[],
+  verified = verifyCompactRead(frame.canvasId, frame.id, stored, view, defs) ?? null,
+) {
+  if (!env.DOOP_COMPACT_FRAME_STORAGE) return
+  if (view.length >= WORKER_THRESHOLD) return rememberBrowserSource(frame, stored)
+  if (!verified) return
+  const { source, expected, indices } = verified
+  const used = indices.map((i) => defs[i]!)
+  setResidentSource(frame, source, reader(frame.canvasId, frame.id, source, used, expected), view, expected, used)
 }
 
 // A getter and its dependencies move together, including on journal rollback.
@@ -73,7 +90,7 @@ export type ResidentRefresh = (frame: Frame) => void
 
 // Definitions are replaced on save. Scan their text once even when a
 // template is used thousands of times, without keeping an old revision alive.
-const shapes = new WeakMap<ComponentDef, { assets: boolean; children: string }>()
+const shapes = new WeakMap<ComponentDef, { assets: boolean; children: string; slots: string }>()
 function shape(def: ComponentDef) {
   const cached = shapes.get(def)
   if (cached) return cached
@@ -84,7 +101,7 @@ function shape(def: ComponentDef) {
   // a descendant to a definition outside the previous closure. Compare
   // the full opening tags, including quoted values containing ">".
   const children = JSON.stringify(def.template.match(/<doop-use\b(?:[^<>"']|"[^"]*"|'[^']*')*>/gi) ?? [])
-  const value = { assets, children }
+  const value = { assets, children, slots: JSON.stringify(slotsOf(def.template)) }
   shapes.set(def, value)
   return value
 }
@@ -105,7 +122,8 @@ export function refreshResident(
     const def = defs.find((candidate) => candidate.id === old.id)
     if (!def || isHollow(def) || isDeleted(def) || def.template.length >= WORKER_THRESHOLD) return
     if (renderRevOf(def) !== renderRevOf(old)) {
-      if (def.name !== old.name || shape(def).children !== shape(old).children) return
+      const [now, then] = [shape(def), shape(old)]
+      if (def.name !== old.name || now.children !== then.children || now.slots !== then.slots) return
       different = true
     }
     next.push(def)

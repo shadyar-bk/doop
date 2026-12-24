@@ -15,15 +15,17 @@ import {
 } from './actorFrames.ts'
 import { loadActorContent } from './actorContent.ts'
 import { contentLoaded, setContent, setContentMissHandler, unloadContent } from './canvasContent.ts'
-import { isCanvasElementHtml, pickPreviewFrame, preferredPreview } from '../shared/canvasPreview.ts'
+import { pickPreviewFrame, preferredPreview } from '../shared/canvasPreview.ts'
 import type { CanvasRole, LinkAccess } from '../shared/canvasRole.ts'
 import { MAX_GUIDES } from '../shared/guides.ts'
 import { remapFrameTargets } from '../shared/prototype.ts'
 import { withoutImportIdentity } from './communityOrigins.ts'
 import {
+  findComponent,
   markRenderRev,
   MAX_COMPONENT_HISTORY,
   rendersSame,
+  wireComponent,
   type ComponentDef,
   type ComponentSnapshot,
 } from '../shared/components.ts'
@@ -43,16 +45,30 @@ import {
   pageMoveZ,
   placeNewFrame,
 } from '../shared/frameFields.ts'
-import { loadedHtmlLength, htmlLoaded, setHtml, setHtmlMissHandler, unloadHtml, withHtml } from './frameHtml.ts'
+import {
+  isCanvasElement,
+  forgetView,
+  loadedHtmlLength,
+  htmlLoaded,
+  setHtml,
+  setHtmlMissHandler,
+  unloadHtml,
+  withHtml,
+} from './frameHtml.ts'
 import { afterCommit, inTransaction, recordUndo, requireBoundary } from './journal.ts'
 import { accessWrite } from './accessReads.ts'
 import { appliedRevision, noteAppliedBaseline, requireFeeder } from './actorWriters.ts'
 import { noteEditSettings } from './actorEditSettings.ts'
 import { retainCompactRead, type ResidentRefresh } from './compactResident.ts'
+import { unpackMap } from '../shared/frameMap.ts'
+import { keepFrameMap } from './frameMaps.ts'
+import { noteStoredLength } from './storedText.ts'
+import { reportRender } from './componentRenderReports.ts'
 import { noteRefsUnknown, refsHtmlLoaded } from './actorRefs.ts'
 import { env } from './env.ts'
-import { renderActorFrame, sameDefinitions } from './actorRender.ts'
-import { WORKER_THRESHOLD } from './frameThread.ts'
+import { sameDefinitions } from './actorRender.ts'
+import { framePool, TURN_TIMEOUT_MS } from './frameThread.ts'
+import type preparePageFrame from './pageFrameWorker.ts'
 import { needsWaking, wakeFrame, readsKeptRevisions, type ReadIds, type WakeReport } from './frameRest.ts'
 import { forgetCounts } from './componentUsage.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
@@ -61,6 +77,13 @@ import type { Canvas, CanvasGuide, CanvasPageInfo, CommunityCategory, Frame, Gui
 export type { HoldScope } from './canvasLifecycle.ts'
 
 export const MAX_PAGES = 100
+
+// Cold joins can reach many canvases at once. Each load submits one frame
+// at a time and shares two workers, separate from edits and propagation.
+const pageFramesPool = framePool<Parameters<typeof preparePageFrame>[0], ReturnType<typeof preparePageFrame>>(
+  new URL('./pageFrameWorker.ts', import.meta.url),
+  2,
+)
 
 /** actors read at once when a canvas's content load reaches other canvases (its libraries) */
 const CONTENT_READS_AT_ONCE = 4
@@ -138,6 +161,7 @@ function frameState(frame: Frame) {
 function restoreFrame(frame: Frame, state: ReturnType<typeof frameState>) {
   for (const key of Object.keys(frame)) if (key !== 'html' && !(key in state.fields)) delete (frame as never)[key]
   Object.assign(frame, state.fields)
+  forgetView(frame)
   if (state.html) Object.defineProperty(frame, 'html', state.html)
   else unloadHtml(frame)
 }
@@ -707,6 +731,12 @@ class Store {
     return { pages, frames: [...frameIds, ...this.mainFrameIds(canvasId)] }
   }
 
+  /** What a write to this one frame reads when nobody has its page open: the frame and the
+   *  component mains, without the rest of the page. */
+  frameScope(canvasId: string, frameId: string): PageScope {
+    return { pages: [], frames: [frameId, ...this.mainFrameIds(canvasId)] }
+  }
+
   /** What drawing on a page reads (`loadForPage`), for `hold`. */
   pageScope(canvasId: string, pageId: string): PageScope {
     return { pages: [pageId], frames: this.mainFrameIds(canvasId) }
@@ -734,8 +764,7 @@ class Store {
       if (!frame || htmlLoaded(frame)) continue
       const html = stored.get(id)
       if (html === undefined) console.error('[store] frame has no stored html', id)
-      /* a page of frames to render is not one turn of the event loop */
-      if (this.takeStoredHtml(frame, html ?? '')) await new Promise<void>((resolve) => setImmediate(resolve))
+      await this.takeStoredHtml(frame, html ?? '')
     }
   }
 
@@ -748,26 +777,51 @@ class Store {
     for (const html of stored) if (readsKeptRevisions(html, defs)) return this.loadRevisions(canvasId)
   }
 
-  /** Take a frame's stored HTML into memory, awake (`wakeHtml`): rendered and taken in
-   *  within one turn, so from here on the frame is in memory, where a change to a component
-   *  it uses finds it (server/propagation.ts). True when rendering changed it. */
-  private takeStoredHtml(frame: Frame, stored: string, prepared?: string): boolean {
-    const report: WakeReport = { lost: 0, revived: [] }
-    const awake = prepared ?? this.wakeHtml(frame.canvasId, stored, frame.id, report)
-    setHtml(frame, awake)
-    /* refs still to be worked out for HTML that changed out of memory: from this */
-    refsHtmlLoaded(frame)
-    /* stored written out and behind its components, and brought up to date: stored again
-       as it now is, so the next read of it has nothing to do. Not on a canvas its actor
-       writes: the server saves nothing there, and memory alone is rendered, as propagation
-       renders it */
-    if (report.upgraded && !isActorCanvas(frame.canvasId)) persist.saveFrame(frame)
-    const canvas = this.canvases.get(frame.canvasId)
-    if (canvas && awake !== stored) {
-      forgetCounts(canvas, frame.id)
-      retainCompactRead(frame, stored, awake, canvas.components ?? [])
+  /** Publish the view and its verification together. A write wins while the
+   * worker runs. If a component it read changed, leave the frame asleep
+   * for loadPages to read again against the new definitions. */
+  private async takeStoredHtml(frame: Frame, stored: string) {
+    const { canvasId, id, updatedAt } = frame
+    const defs = this.getComponents(canvasId)
+    if (!needsWaking(stored, defs)) {
+      setHtml(frame, stored)
+      refsHtmlLoaded(frame)
+      return
     }
-    return awake !== stored
+
+    const snapshot = [...defs]
+    const withHistory = readsKeptRevisions(stored, snapshot)
+    const prepared = await pageFramesPool.run(
+      {
+        canvasId,
+        id,
+        stored,
+        limits: { maxChars: env.DOOP_WORK_BUDGET_PARSE_MB * 1024 * 1024, maxMs: env.DOOP_WORK_BUDGET_MS },
+        defs: withHistory ? snapshot : snapshot.map((def) => ({ ...wireComponent(def), history: [] })),
+      },
+      { signal: AbortSignal.timeout(TURN_TIMEOUT_MS) },
+    )
+    if (this.getFrame(id) !== frame || htmlLoaded(frame) || frame.updatedAt !== updatedAt) return
+    const current = this.getComponents(canvasId)
+    if (!sameDefinitions(current, snapshot)) {
+      // A hollow definition can change whether the worker receives history.
+      if (!prepared.lookups || withHistory !== readsKeptRevisions(stored, current)) return
+      // Replay even missed and nested lookups. Exact id wins over name, so
+      // this also covers the id-only lookups for earlier revisions.
+      for (const ref of prepared.lookups) if (findComponent(current, ref) !== findComponent(snapshot, ref)) return
+    }
+    for (const [reason, componentId] of prepared.notices) reportRender(canvasId, id, reason, componentId)
+    setHtml(frame, prepared.view ?? stored)
+    refsHtmlLoaded(frame)
+    // A written-out instance upgraded on read needs saving on local canvases only.
+    if (prepared.upgraded && !isActorCanvas(canvasId)) persist.saveFrame(frame)
+    const canvas = this.canvases.get(canvasId)
+    if (canvas && prepared.view !== undefined) {
+      forgetCounts(canvas, id)
+      retainCompactRead(frame, stored, prepared.view, snapshot, prepared.verified)
+      if (prepared.map) keepFrameMap(frame, unpackMap(stored, prepared.view, prepared.map, snapshot))
+    }
+    noteStoredLength(frame, stored)
   }
 
   /** Stored HTML as memory holds it: its component references written out, and instances
@@ -779,23 +833,6 @@ class Store {
   wakeHtml(canvasId: string, stored: string, frameId: string, report?: WakeReport, ids?: ReadIds): string {
     const canvas = this.canvases.get(canvasId)
     return canvas ? wakeFrame(canvasId, frameId, stored, canvas.components ?? [], report, ids) : stored
-  }
-
-  /** A short document can expand into a large component. While it renders, a newer
-   * frame wins and the page loader picks up any still missing HTML on its next pass. */
-  private async takeActorHtml(frame: Frame, stored: string) {
-    const { canvasId, id, updatedAt } = frame
-    const defs = this.getComponents(canvasId)
-    if (
-      (stored.length >= WORKER_THRESHOLD || defs.some((def) => def.template.length >= WORKER_THRESHOLD)) &&
-      needsWaking(stored, defs)
-    ) {
-      const snapshot = [...defs]
-      const html = await renderActorFrame({ canvasId, frameId: id, html: stored, defs: snapshot })
-      if (this.getFrame(id) !== frame || htmlLoaded(frame) || frame.updatedAt !== updatedAt) return
-      if (!sameDefinitions(this.getComponents(canvasId), snapshot)) return
-      this.takeStoredHtml(frame, stored, html ?? stored)
-    } else if (this.takeStoredHtml(frame, stored)) await new Promise<void>((resolve) => setImmediate(resolve))
   }
 
   /** canvas-actors: these frames as the canvas's open actor holds them. Their
@@ -817,7 +854,7 @@ class Store {
         continue
       }
       takeActorMeta(frame, actorFrame)
-      await this.takeActorHtml(frame, actorFrame.html)
+      await this.takeStoredHtml(frame, actorFrame.html)
     }
     /* rows behind the actor are written; none is dropped here (membership is the open's to settle) */
     const current = frames.filter((frame) => this.getFrame(frame.id)?.updatedAt === frame.updatedAt)
@@ -893,7 +930,7 @@ class Store {
     for (const { frame, html, updatedAt } of asleep) {
       /* deleted, or written, while the ones before it were rendered: that state is newer */
       if (this.getFrame(frame.id) !== frame || htmlLoaded(frame) || frame.updatedAt !== updatedAt) continue
-      await this.takeActorHtml(frame, html)
+      await this.takeStoredHtml(frame, html)
     }
     if (!this.canvases.has(canvasId)) return closeActorCanvas(canvasId)
     this.actorsOpen.add(canvasId)
@@ -1151,7 +1188,7 @@ class Store {
         this.reviewedPreviews.add(c)
         const current = c.frames.find((f) => f.id === c.previewFrameId)
         if (!current || preferredPreview(current)) return
-        const pick = pickPreviewFrame(c, (f) => (htmlLoaded(f) ? isCanvasElementHtml(f.html) : undefined))
+        const pick = pickPreviewFrame(c, (f) => (htmlLoaded(f) ? isCanvasElement(f) : undefined))
         // The lifecycle refreshes the preview when the requested frames arrive.
         if ('unknown' in pick)
           await this.loadPages(
@@ -1195,7 +1232,7 @@ class Store {
    *  Derived state, so it is set outside the undo record; true if it moved. */
   private refreshPreview(c: Canvas): boolean {
     if (this.unaligned.has(c.id) || (c.frameStore === 'actor' && !this.actorsOpen.has(c.id))) return false
-    const pick = pickPreviewFrame(c, (frame) => (htmlLoaded(frame) ? isCanvasElementHtml(frame.html) : undefined))
+    const pick = pickPreviewFrame(c, (frame) => (htmlLoaded(frame) ? isCanvasElement(frame) : undefined))
     if ('unknown' in pick) {
       /* a stored preview that no longer stands (its frame hidden or gone) is read for too */
       const stored = c.previewFrameId ? c.frames.find((frame) => frame.id === c.previewFrameId) : undefined
@@ -1694,6 +1731,7 @@ class Store {
       this.reachLoaded.delete(id)
       this.revisionsUsed.delete(id)
       this.lifecycle.forgetCanvas(id)
+      persist.dropFrameSaves(c.frames)
       persist.deleteCanvas(id)
     })
     return c
@@ -2352,6 +2390,7 @@ class Store {
     /* a frame moved to another page lands in front there, as Figma does */
     if (patch.pageId !== undefined && patch.pageId !== frame.pageId && patch.z === undefined)
       patch = { ...patch, z: pageMoveZ(pageFrames(c, patch.pageId), frame.z) }
+    if (patch.html !== undefined) forgetView(frame)
     Object.assign(frame, patch)
     if (patch.z !== undefined) c.frames.sort(byStack)
     // All writers (including streams, sync and restores) invalidate sign-off.
@@ -2407,13 +2446,16 @@ class Store {
     const before = { html: Object.getOwnPropertyDescriptor(frame, 'html')!, rendered: frame.rendered }
     const stamp = frame.updatedAt
     const mark = Math.max(Date.now(), (frame.rendered ?? 0) + 1)
-    if (typeof html === 'string') frame.html = html
+    if (typeof html === 'string') setHtml(frame, html)
     else html(frame)
+    /* it lined up the rendering this one replaces, from definitions that have changed */
+    keepFrameMap(frame, undefined)
     frame.rendered = mark
     recordUndo(() => {
       /* written or rendered again since, dropped from memory, or gone: that state stands */
       if (this.getFrame(frame.id) !== frame || !htmlLoaded(frame)) return
       if (frame.updatedAt !== stamp || frame.rendered !== mark) return
+      forgetView(frame)
       Object.defineProperty(frame, 'html', before.html)
       if (before.rendered === undefined) delete frame.rendered
       else frame.rendered = before.rendered
