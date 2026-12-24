@@ -29,11 +29,15 @@ async function connect(host: string, port: number): Promise<void> {
 }
 
 /** Something else of ours listening on `host` alone, to show the address can be reached. */
-async function listenOn(host: string) {
+async function expectReachable(host: string) {
   const listener = createServer((socket) => socket.end())
   listener.listen(0, host)
   await once(listener, 'listening')
-  return { port: (listener.address() as AddressInfo).port, close: () => listener.close() }
+  try {
+    await expect(connect(host, (listener.address() as AddressInfo).port)).resolves.toBeUndefined()
+  } finally {
+    listener.close()
+  }
 }
 
 it('listens on IPv4 and IPv6 interfaces by default', async () => {
@@ -53,18 +57,16 @@ it.skipIf(!alternateIPv4)(
   'restricts connections to the configured interface',
   async () => {
     const server = await startServer({ HOST: '127.0.0.1' })
-    const control = await listenOn(alternateIPv4!)
     try {
       expect((await fetch(`${server.base}/healthz`)).ok).toBe(true)
       expect(server.startupUrl).toBe(`http://127.0.0.1:${server.port}`)
       /* The other address takes connections, so one to the server's port there fails because nothing listens
          on it. A Mac whose firewall is in stealth mode does not refuse it: it gives no answer. */
-      await expect(connect(alternateIPv4!, control.port)).resolves.toBeUndefined()
+      await expectReachable(alternateIPv4!)
       await expect(connect(alternateIPv4!, server.port)).rejects.toMatchObject({
         code: expect.stringMatching(/^(ECONNREFUSED|ETIMEDOUT)$/),
       })
     } finally {
-      control.close()
       await server.stop()
     }
   },
