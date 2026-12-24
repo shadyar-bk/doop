@@ -1,5 +1,5 @@
 {
-  "id": "3f1e151e-9342-4733-a1bc-34fdb0a7cf65",
+  "id": "45729854-881c-4ef5-9d4e-9d66fdbe1097",
   "prevId": "6b6c75d3-7191-4f91-b16d-e75337208445",
   "version": "7",
   "dialect": "postgresql",
@@ -1068,29 +1068,7 @@
           "notNull": true
         }
       },
-      "indexes": {
-        "canvas_members_user_canvas_idx": {
-          "name": "canvas_members_user_canvas_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "canvas_members_canvas_id_user_id_pk": {
@@ -1538,6 +1516,52 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.component_refs": {
+      "name": "component_refs",
+      "schema": "",
+      "columns": {
+        "frame_id": {
+          "name": "frame_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "component_id": {
+          "name": "component_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "placed": {
+          "name": "placed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "component_refs_frame_id_frames_id_fk": {
+          "name": "component_refs_frame_id_frames_id_fk",
+          "tableFrom": "component_refs",
+          "tableTo": "frames",
+          "columnsFrom": ["frame_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "component_refs_frame_id_component_id_pk": {
+          "name": "component_refs_frame_id_component_id_pk",
+          "columns": ["frame_id", "component_id"]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -2708,6 +2732,36 @@
         "approval": {
           "name": "approval",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "outline_at": {
+          "name": "outline_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "html_length": {
+          "name": "html_length",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "colors": {
+          "name": "colors",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fonts": {
+          "name": "fonts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sync_marker": {
+          "name": "sync_marker",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }
