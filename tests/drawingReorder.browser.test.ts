@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { nextProbeAnswer, screenshotPath } from './browser'
+import { nextProbeAnswer, screenshotPath, waitForFrameZoom } from './browser'
 import {
   drag,
   drawingPage,
@@ -360,6 +360,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       '<div id="box" style="position:absolute;left:50px;top:50px;width:100px;height:80px;background:teal"></div>'
     await seedFrames([layerFrame(box)])
     await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    await waitForFrameZoom(page, 1)
     const target = await visibleDrawing('Layers', '#box')
     await page.mouse.move(target.x + 20, target.y + 20)
     await page.waitForSelector('[data-hover-outline]')

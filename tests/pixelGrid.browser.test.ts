@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, waitForFrameZoom } from './browser'
 import type { ElementComment, Frame } from '../shared/types'
 
 /* The fixture's stage starts 40px down the page. At 800% the grid is fully on. */
@@ -150,6 +150,7 @@ describe.skipIf(!findBrowserPath())('pixel grid', { timeout: 30_000 }, () => {
   })
 
   it('keeps comment pins on the paper and on a frame above the grid', async () => {
+    await waitForFrameZoom(page, 1)
     for (const [x, y] of [
       [80, 10],
       [10, 10],

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { frameBarrier, nextFrames, pagePerTest } from './browser'
+import { frameBarrier, nextFrames, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 import { countRenders, renderCount, resetRenderCounts } from './renderCounts'
 
@@ -255,6 +255,7 @@ describe.skipIf(!findBrowserPath())('render counts in the canvas editor', () => 
       await page.setViewport({ width: 1600, height: 1000 })
       await countRenders(page, { PromptBar: FIELD })
       await openCanvasPage(page, [HERO, OTHER])
+      await waitForFrameZoom(page, 2)
       await page.waitForSelector(FIELD)
     })
 

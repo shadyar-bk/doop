@@ -4,7 +4,7 @@ import { findBrowserPath } from '../server/screenshot'
 import { type WireComponentDef } from '../shared/components'
 import { type DesignToken } from '../shared/designTokens'
 import type { Canvas } from '../shared/types'
-import { pagePerTest } from './browser'
+import { pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 import { DOOP_ATTR } from '../shared/doopAttrs'
 
@@ -114,6 +114,7 @@ describe.skipIf(!findBrowserPath())('shared styles in a mounted frame', () => {
   })
 
   it('saves an edit made in the frame as its source', async () => {
+    await waitForFrameZoom(page, 1)
     const doc = await frameDocument()
     await waitForColor(doc, '.btn', 'backgroundColor', 'rgb(0, 0, 255)')
     const inner = await doc.$eval('h1', (el) => el.getBoundingClientRect().toJSON())
