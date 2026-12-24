@@ -12,7 +12,7 @@ vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 /** the room's socket, played by the test */
 const room = vi.hoisted(() => ({
   sent: [] as unknown[],
-  socket: null as null | { onmessage?: (e: { data: string }) => void },
+  socket: null as null | { onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number }) => void },
 }))
 vi.stubGlobal(
   'WebSocket',
@@ -107,7 +107,31 @@ beforeEach(() => {
 })
 afterEach(() => {
   disconnect()
+  vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+it('spreads room retries, backs off through failed joins and resets after init', async () => {
+  await join([home], ['first'])
+  vi.useFakeTimers()
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  async function retry(after: number) {
+    const before = room.socket
+    before!.onclose!({ code: 1006 })
+    await vi.advanceTimersByTimeAsync(after - 1)
+    expect(room.socket).toBe(before)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(room.socket).not.toBe(before)
+  }
+  for (const ms of [900, 1800, 3600, 7200, 14_400, 15_000, 15_000]) await retry(ms)
+  init(wire([home], ['first']), ['first'])
+  random.mockReturnValue(0)
+  await retry(600)
+  const last = room.socket
+  last!.onclose!({ code: 1006 })
+  disconnect()
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(room.socket).toBe(last)
 })
 
 it('requests the remembered page on join and opens it without a second load', async () => {

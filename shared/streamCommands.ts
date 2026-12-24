@@ -76,10 +76,9 @@ export interface StreamStore<W extends StreamWriter = StreamWriter> {
   dropStream(frameId: string): void
 }
 
-/* enough for a data: URI's prefix split across two chunks, and for a block of base64 text sent
-   in pieces: a run is refused once it reaches EMBEDDED_MIN_LENGTH (shared/inlineData.ts), so one
-   still growing at the end of the stream is shorter than that and is held here whole */
-const STREAM_TAIL_CHARS = Math.max(256, EMBEDDED_MIN_LENGTH)
+/* Keep room for line breaks and string joins too. The threshold counts
+   base64 characters, while the tail includes their separators. */
+const STREAM_TAIL_CHARS = 2 * EMBEDDED_MIN_LENGTH
 
 /** What a stream's chunks and its settling are prepared with: the canvas's definitions and
  *  what it supplies, how it stores frames, and the two passes of the write pipeline as the
@@ -218,7 +217,7 @@ export function chunkInlineData(
   { start, stream, html }: { start?: boolean; stream: Pick<StreamRecord, 'base' | 'tail'> | undefined; html: string },
 ): { found: InlineData[]; completes: boolean } | null {
   const base = () => stream?.base ?? html
-  const before = start ? '' : (stream?.tail ?? html.slice(-EMBEDDED_MIN_LENGTH))
+  const before = start ? '' : (stream?.tail ?? html.slice(-STREAM_TAIL_CHARS))
   const found = before + chunk ? newInlineData(before + chunk, base) : []
   if (!found.length) return null
   return { found, completes: !!before && !(chunk && newInlineData(chunk, base).length) }
@@ -376,10 +375,8 @@ function appendChunk(
   const prior = store.frameHtml(command.frameId) ?? ''
   /* read once: the guard and the chunk both work from it */
   const open = store.stream(command.frameId)
-  if (command.inline) {
-    const inline = chunkInlineData(command.chunk, { start: command.start, stream: open, html: prior })
-    if (inline) return { ok: false, inline: inline.found, completes: inline.completes }
-  }
+  const inline = chunkInlineData(command.chunk, { start: command.start, stream: open, html: prior })
+  if (inline) return { ok: false, inline: inline.found, completes: inline.completes }
   /* an agent's chunk (it names its surface) is refused for a <doop-use> it leaves open */
   const opts = { start: command.start, done: command.done, refuseUnclosed: !!command.inline }
   const write = chunkWrite(store, command.frameId, prior, command.chunk, command.actor, opts, now(), open)

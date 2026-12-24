@@ -101,8 +101,8 @@ export function frameForms(stored: string, source: FormsSource, ctx: EngineConte
 
 /** What an agent may carry over without adding it, by the surface it writes through: over MCP
  *  every form it may have read the frame in, for the resident the frame as held alone. */
-export function heldText(forms: FrameForms): string {
-  return `${forms.stored}\n${forms.compact}\n${forms.composed}`
+export function heldText(forms: FrameForms): string[] {
+  return [forms.stored, forms.compact, forms.composed]
 }
 
 export type FrameEdit =
@@ -177,10 +177,19 @@ export interface NewFrameFields {
 }
 
 /** The frame HTML commands, as a host that keeps the canvas takes them. `by` is the writer's
- *  name; `inline` the surface an agent's write came through, which refuses inline data.
+ *  name; `inline` the surface an agent's write came through, which refuses inline data;
+ *  `keepInline` a document the server took from a person's editor, whose inline data stays
+ *  (server/frameAssets.ts `keep`).
  *  `create-frame` carries the id the server minted for the frame. */
 export type FrameHtmlCommand =
-  | { type: 'create-frame'; frameId: string; input: NewFrameFields; by: string; inline?: Surface }
+  | {
+      type: 'create-frame'
+      frameId: string
+      input: NewFrameFields
+      by: string
+      inline?: Surface
+      keepInline?: boolean
+    }
   | {
       type: 'write-frame'
       frameId: string
@@ -190,6 +199,7 @@ export type FrameHtmlCommand =
       replace?: boolean
       ifUpdatedAt?: number
       inline?: Surface
+      keepInline?: boolean
     }
   | { type: 'edit-frame-html'; frameId: string; find: string; replace: string; by: string; inline: Surface }
 
@@ -283,7 +293,7 @@ function createFrame(
   now: () => number,
 ): FrameCommandOutcome {
   const { input } = command
-  const found = command.inline && input.html ? newInlineData(input.html) : []
+  const found = input.html && !command.keepInline ? newInlineData(input.html) : []
   if (found.length) return { ok: false, inline: found }
   if (store.frame(command.frameId)) return { ok: false, exists: true }
   /* no id yet as the pass sees it: a main marker arriving in a new frame is a copy of that main */
@@ -332,9 +342,11 @@ function writeFrame(
   const before = store.frame(command.frameId)
   if (before && command.ifUpdatedAt !== undefined && before.updatedAt !== command.ifUpdatedAt)
     return { ok: false, conflict: before }
-  if (command.inline && command.patch.html) {
+  // Browser socket edits can reach this writer without the app server.
+  // A refusal sends the browser through the API, which can store files.
+  if (command.patch.html && !command.keepInline) {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
-    const held: Existing = before ? () => heldBy(store, command.frameId, command.inline!) : ''
+    const held: Existing = before ? () => heldBy(store, command.frameId, command.inline ?? 'resident') : ''
     const found = newInlineData(command.patch.html, held)
     if (found.length) return { ok: false, inline: found }
   }
@@ -485,7 +497,7 @@ function formsOf(store: FrameCommandStore, stored: string): FrameForms {
 }
 
 /** What the surface counts as already in the frame (server/canvasWrites.ts `heldOf`). */
-function heldBy(store: FrameCommandStore, frameId: string, surface: Surface): string {
+function heldBy(store: FrameCommandStore, frameId: string, surface: Surface): string | string[] {
   const stored = store.readHtml(frameId) ?? ''
   return surface === 'mcp' ? heldText(formsOf(store, stored)) : stored
 }
@@ -531,6 +543,8 @@ export function checkFrameHtmlCommand(command: unknown): asserts command is Fram
   if (typeof command.by !== 'string') throw new InvalidCommandError('no writer')
   if (command.inline !== undefined && !SURFACES.includes(command.inline))
     throw new InvalidCommandError('unknown surface')
+  if (command.keepInline !== undefined && typeof command.keepInline !== 'boolean')
+    throw new InvalidCommandError('keepInline is not a boolean')
   if (command.type === 'create-frame') {
     if (!isRecord(command.input)) throw new InvalidCommandError('create-frame has no input')
     checkFields(command.input, Object.keys(FIELD_KINDS), 'input')

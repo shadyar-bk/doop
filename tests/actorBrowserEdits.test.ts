@@ -77,6 +77,20 @@ describe.skipIf(!ACTORS)('a browser’s edit on a canvas its actor writes', { ti
     return { canvasId, actor }
   }
 
+  it('sends inline files to the app API without committing them over the socket', async () => {
+    const { canvasId, actor } = await canvas()
+    const browser = await socket(canvasId)
+    try {
+      const before = await actor.index()
+      const html = '<img src="data:image/png;base64,iVBORw0KGgo=">'
+      expect(await browser.edit('one', { html })).toMatchObject({ type: 'error', code: 'refused' })
+      expect((await actor.index()).revision).toBe(before.revision)
+      expect((await actor.frames(['one']))[0]?.html).toBe('<main><h1>Hi</h1></main>')
+    } finally {
+      browser.close()
+    }
+  })
+
   it('commits the edit as a command, answers the frame and tells every socket who wrote it', async () => {
     const { canvasId, actor } = await canvas()
     const follower = await socket(canvasId, true)
