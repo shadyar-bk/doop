@@ -67,6 +67,8 @@ describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30
     await choose(filter, 'Draft1')
     expect(await labels()).toEqual(['ReceiptCheckoutDraft'])
     await choose(filter, 'Changed since approval1')
+    /* The menu returns focus to its trigger after closing. Let that finish before moving to the result. */
+    await page.waitForSelector(filter + ':focus')
     await page.focus(results)
     await page.keyboard.press('Enter')
     await page.waitForSelector(panel + ' [aria-current="true"]')
