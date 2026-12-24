@@ -86,6 +86,14 @@ describe('newInlineData', () => {
   it('lets a write carry over what the frame already holds', () => {
     expect(newInlineData(faceCss, doc(faceCss))).toEqual([])
     expect(newInlineData(faceCss + `<img src="${PNG}">`, doc(faceCss))).toHaveLength(1)
+    expect(newInlineData(faceCss.repeat(3), doc(faceCss))).toHaveLength(2)
+  })
+
+  it('counts wrapped data and parameters with whitespace or quoted values', () => {
+    const html = `<img src='DATA:image/png; charset="utf-8"; BASE64,AAAA
+      BBBB'>`
+    expect(newInlineData(html)).toMatchObject([{ mime: 'image/png' }])
+    expect(newInlineData(html.replace('BBBB', 'CCCC'), html)).toHaveLength(1)
   })
 })
 
@@ -125,6 +133,7 @@ describe('base64 that is not a data: URI', () => {
   it('lets a block the frame already holds be carried over, and refuses one more', () => {
     const held = loader(packed(8000))
     expect(newInlineData(held, doc(held))).toEqual([])
+    expect(newInlineData(held.repeat(2), doc(held))).toEqual([{ mime: 'embedded/base64', bytes: 6000 }])
     const more = `H4sI${'Zz9+/0xQ'.repeat(1000)}`
     expect(newInlineData(held + loader(more), doc(held))).toEqual([{ mime: 'embedded/base64', bytes: 6003 }])
   })
@@ -674,6 +683,28 @@ describe('over MCP', () => {
       html: badge.replace('<div>', '<div class="b">'),
     })
     expect(result.text).not.toContain('base64 data: URI')
+  })
+
+  it('checks the edited template once when find and replace both name a legacy image', async () => {
+    const def = (await import('../server/componentActions.ts')).createComponentFromHtml(
+      canvasId,
+      { name: 'Badge', html: `<div><img src="${PNG}"></div>` },
+      actions.resolveActor({ name: 'Editor', kind: 'user' }),
+    ).component
+    const update = (replace: string, css?: string) =>
+      call('update_component', { canvas_id: canvasId, component: def.name, find: `src="${PNG}"`, replace, css })
+    const keep = await update(`src="${PNG}" alt="Badge"`)
+    expect(keep.isError, keep.text).toBe(false)
+    const current = () => store.getComponents(canvasId).find((component) => component.id === def.id)!.template
+    expect(current()).toContain('alt="Badge"')
+    const edited = current()
+    const duplicate = await update(`src="${PNG}" data-copy="${PNG}"`)
+    expect(duplicate.isError).toBe(true)
+    expect(duplicate.text).toContain('base64')
+    const extra = await update(`src="${PNG}"`, '.badge{background:url(data:image/png;base64,AAAA)}')
+    expect(extra.isError).toBe(true)
+    expect(extra.text).toContain('base64')
+    expect(current()).toBe(edited)
   })
 
   it('refuses a component that inlines a picture', async () => {

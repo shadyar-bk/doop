@@ -1,5 +1,5 @@
-import { residentOverview } from './frameHtml.ts'
-import { SYNC_PAGE_META, syncMarkerIn } from './syncMarker.ts'
+import { frameSyncMarker } from './storedText.ts'
+import { SYNC_PAGE_META } from './syncMarker.ts'
 import { env } from './env.ts'
 import type express from 'express'
 import { nanoid } from 'nanoid'
@@ -8,6 +8,7 @@ import { db } from './db/index.ts'
 import { syncEdges, syncKeys, syncLinks } from './db/schema.ts'
 import { store } from './store.ts'
 import { sourceHtml } from './frameCompose.ts'
+import { frameAssets } from './frameAssets.ts'
 import * as actions from './actions.ts'
 import { runImportWrite } from './canvasWrites.ts'
 import type { Frame } from '../shared/types.ts'
@@ -94,8 +95,7 @@ const SNAPSHOT_CSP = [
 ].join('; ')
 
 function syncFrameMarker(frame: Frame) {
-  const overview = residentOverview(frame)
-  return overview ? overview.syncMarker : syncMarkerIn(frame.html)
+  return frameSyncMarker(frame)
 }
 
 const BANNED_TAGS = 'script|noscript|iframe|frame|frameset|object|embed|applet|portal|fencedframe'
@@ -333,7 +333,8 @@ export async function handleIngest(req: express.Request, res: express.Response) 
     }
     /* by source: what the canvas supplies to the frame (token values, under the older
        storage form) is not the app's content */
-    if (sourceHtml(canvas.id, existing.html) === sourceHtml(canvas.id, wrapped)) {
+    const incoming = frameAssets(canvas.id, wrapped, existing.html)?.html ?? wrapped
+    if (sourceHtml(canvas.id, existing.html) === sourceHtml(canvas.id, incoming)) {
       /* content matches, but this capture may still carry fresher hotspots —
          e.g. the first upload from a snippet version that reports links */
       await saveLinks(key.id, page, links)
@@ -348,6 +349,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
     /* geometry the user may have arranged stays; content and height track the app */
     await runImportWrite('design sync', canvas.id, {
       type: 'write-frame',
+      uploaderId: key.createdBy,
       frameId: existing.id,
       patch: { html: wrapped, name: title.slice(0, 80), height },
       actor,
@@ -371,6 +373,7 @@ export async function handleIngest(req: express.Request, res: express.Response) 
   pageLastWrite.set(marker, Date.now())
   const frame = await runImportWrite('design sync', canvas.id, {
     type: 'create-frame',
+    uploaderId: key.createdBy,
     input: { name: title.slice(0, 80), x, y, width, height, html: wrapped },
     actor,
   })

@@ -147,10 +147,11 @@ page: [INDEX.md](INDEX.md).
   `OS/2`, `name`, `post` and Unicode `cmap` tables a PDF subset drops (the cmap from the glyphs the
   page drew, ligature glyphs voted out of the plain letters), wraps a bare CFF program (`Type1C`,
   CID-keyed charsets inverted) with synthesised `head`/`hhea`/`hmtx`/`maxp`, and the browser's own
-  `FontFace` check drops anything it still refuses. Faces ride in the frame as `@font-face` data
-  URIs named `pdf-<BaseFont>`; Type1 programs and unembedded fonts fall back to the spaced family
+  `FontFace` check drops anything it still refuses. The browser sends `@font-face` data
+  URIs named `pdf-<BaseFont>` and the server saves the files as `/a/` assets.
+  Type1 programs and unembedded fonts fall back to the spaced family
   name over a generic from the descriptor flags, with weight and style synthesised. Not yet:
-  paragraphs (every run is its own line), fonts as library assets instead of data URIs, an
+  paragraphs (every run is its own line), adding fonts to the user's library, an
   Import-picker card, a static-image fallback for scans and a progress indicator. Tests:
   `pdfImport.test.ts` (fixture `tests/fixtures/pdf/report.pdf`, a Chrome-printed page with five
   embedded subsets), the page count in `imagePaste.test.ts`.

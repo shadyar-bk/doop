@@ -56,10 +56,13 @@ the issuer (`iss`) in authorization responses. Doop does not pin ChatGPT's egres
 - `destructiveHint: true` for anything that can remove or overwrite content: `delete_frame`,
   `set_canvas_pages` (can delete pages), `set_frame_html`, `set_guidelines` and
   `restore_frame_version` (replace), `append_frame_html` (`start: true` clears the frame) and
-  `edit_frame_html` (find-and-replace can delete content).
+  `edit_frame_html` (find-and-replace can delete content). This also covers `upload_font`
+  (replaces a face), `sync_storybook` (overwrites imported components and tokens),
+  `update_instances` (can reset or detach instances) and `publish_library` (can replace or
+  unpublish shared components).
 - `openWorldHint: true` for anything reaching a third party: website viewing/importing, stock
   photos, icons, logos, inspiration, `upload_asset` (fetches a URL),
-  `generate_image` (OpenAI). `list_backgrounds` serves Doop's own library, so `false`.
+  `generate_image` (external image provider). `list_backgrounds` serves Doop's own library, so `false`.
 
 ## The preview card (`server/chatgptApp.ts`)
 
@@ -138,6 +141,17 @@ with the listing, review test cases and release notes under `extensions.com.open
 (30-char name and subtitle, 4000-char description, 3 prompts of 128, five positive and three
 negative test cases) and writes `chatgpt-plugin/dist/doop.zip`. Reviewer credentials never go in
 the package; the dashboard rejects them.
+
+## Updating published MCP tools
+
+1. Run `bun run test tests/mcp-tools.test.ts tests/glassraySignals.test.ts` to check the local
+   tool definitions, including the configuration with Glassray enabled.
+2. After deploying changes to `/mcp`, check the published plugin's **MCP** tab. If the scan
+   reports an OAuth error, reconnect the review account. Use **Rescan** to check the deployed tools.
+3. Verify that each changed definition is published. A scan can discover a tool and leave it
+   unpublished, or keep an earlier definition live. Check any findings. For component changes,
+   verify `create_component`, `create_components` and `insert_instance`, then try creating
+   and inserting a component in a fresh ChatGPT conversation on a test canvas.
 
 ## Test the app
 

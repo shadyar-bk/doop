@@ -7,7 +7,8 @@
 import { heldText } from '../shared/frameCommands.ts'
 import { EMBEDDED, newInlineData, type Existing, type InlineData, type Surface } from '../shared/inlineData.ts'
 import type { Frame } from '../shared/types.ts'
-import { serverFrameForms } from './componentActions.ts'
+import { findComponent, serverFrameForms } from './componentActions.ts'
+import { store } from './store.ts'
 
 type Kind = 'font' | 'svg' | 'image' | 'media' | 'embedded' | 'other'
 
@@ -55,6 +56,32 @@ export function inlineDataRefusal(
   return describeInlineData(newInlineData(submitted, existing), surface)
 }
 
+/** nextHtml checks the template after applying the replacement. Counting
+ * either fragment here would mistake search text or a partial URI for an upload. */
+export function componentUpdateFields(input: { find?: unknown; replace?: unknown }) {
+  const { find: _find, replace: _replace, ...fields } = input
+  return fields
+}
+
+/** Every string a call submits (markup, CSS, prop values), for the base64 check. */
+export function submittedText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(submittedText).join('\n')
+  if (value && typeof value === 'object') return Object.values(value).map(submittedText).join('\n')
+  return ''
+}
+
+/** What a component edit can carry over from the target definition or frame. */
+export function componentMarkup(canvasId: string, component?: unknown, frameId?: unknown) {
+  const html = (id: unknown) => {
+    if (typeof id !== 'string') return ''
+    const frame = store.getFrame(id)
+    return frame?.canvasId === canvasId ? storedHtmlOf(frame) : ''
+  }
+  const def = typeof component === 'string' ? findComponent(canvasId, component) : undefined
+  return def ? [def.template, def.css, def.rawCss, ...def.head, html(def.mainFrameId), html(frameId)] : html(frameId)
+}
+
 /** What to tell an agent about what its write added (`newInlineData`, wherever that was
  *  found: here, or in a canvas actor that answered the finding), or null for nothing. */
 export function describeInlineData(found: readonly InlineData[], surface: Surface = 'mcp'): string | null {
@@ -84,7 +111,7 @@ export function describeInlineData(found: readonly InlineData[], surface: Surfac
  *  form with what the canvas supplies): what a write may carry over without adding it, for
  *  `inlineDataRefusal`'s `existing`. One rule for MCP set_frame_html and the canvas write
  *  entry's edits (server/canvasWrites.ts). */
-export function heldForms(frame: Frame): string {
+export function heldForms(frame: Frame): string[] {
   return heldText(serverFrameForms(frame))
 }
 

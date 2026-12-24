@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { MAX_NESTING_DEPTH, isPropName, type ComponentDef } from './components.ts'
 import { propertyEditSource } from './componentConversion.ts'
+import { newInlineData } from './inlineData.ts'
 import { isElementId } from './elementId.ts'
 import { overrideChanges } from './overrideChanges.ts'
 import { slotResetReceipt, prepareSlotReset } from './slotOwnerReset.ts'
@@ -246,6 +247,8 @@ function prepare(
     if (patch.source === source) continue
     if (!patch.inverse || !patch.reference)
       return { kind: 'unsupported', reason: 'This edit cannot be reversed.' } as const
+    if (newInlineData(patch.reference.after, patch.reference.before).length)
+      return { kind: 'invalid', reason: 'Use an asset URL instead of base64 data.' } as const
     const root = edit.parent?.instanceId ?? edit.instanceId
     const previous = references.get(root)
     if (previous && previous.after !== patch.reference.before)

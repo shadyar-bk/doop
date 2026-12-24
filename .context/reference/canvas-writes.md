@@ -68,7 +68,11 @@ page: [INDEX.md](INDEX.md).
   its write left them, and a refused theme list rejects with `TokenThemesError`) and answering a typed result, read off its handler. An agent's
   command carries its surface (`inline: 'mcp' | 'resident'`) and the host checks the HTML it adds
   for inline data against the frame as the host holds it, by that surface's rule (`heldForms` for
-  MCP, read lazily; stored HTML for the resident; a chunk joined to its stream's tail). Contract for every host: always a promise, a failure only its rejection, awaited
+  MCP, read lazily; stored HTML for the resident; a chunk joined to its stream's tail).
+  For browser and import documents, `server/frameAssets.ts` turns new inline images and fonts
+  into hosted URLs before dispatch to either host. Local browser uploads wait in the same
+  per-frame queue as other saves. All streams check for inline data.
+  Contract for every host: always a promise, a failure only its rejection, awaited
   inside an operation that awaits (Express 5 forwards rejected REST handlers to
   `undoRequest` in `server/middleware/errors.ts`; MCP and resident tool calls), so a
   rejection undoes the operation. The entry refuses a frame on another canvas than `canvasId`
@@ -137,7 +141,10 @@ page: [INDEX.md](INDEX.md).
   flight while the others take theirs. For a locally stored canvas, a frame or changed template
   of at least 32,768 UTF-16 code units goes to one reusable worker (`server/propagationThread.ts`).
   Large local `edit-frame-html` commands (frame, find or replacement at least 32,768 UTF-16 code units)
-  use `server/frameEdit.ts` to match, check inline data and prepare the write on a worker. Both matches
+  go through `server/frameEdit.ts`. A frame with a map (Frame maps, [frame-storage.md](frame-storage.md)) is
+  prepared from what the edit changes, on the request thread (`server/framePatch.ts`), as are browser saves,
+  whole-document writes and restores of one. For any other, or an edit the map cannot answer, it matches,
+  checks inline data and prepares the write on a worker. Both matches
   and refusals depend on the original HTML, version, definitions and supplies. If those change, the server
   retries once and then uses the live store. Active streams and external lookups use the live store directly.
   Local browser saves (frame PATCH with HTML, marked `browser` on `write-frame`) use the same preparation code when the

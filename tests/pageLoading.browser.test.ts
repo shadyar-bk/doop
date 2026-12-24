@@ -118,7 +118,8 @@ describe.skipIf(!findBrowserPath())('pages loaded from the room', { timeout: 30_
     await joinRoom('')
     await page.waitForSelector('[data-page-loading]', { visible: true })
     expect(await page.$eval('[data-page-loading]', (el) => el.textContent)).toBe('Loading canvas…')
-    await page.click('button[aria-label="Frame"]')
+    /* The stage is inert. Send the click anyway to verify the tool stays off. */
+    await page.click('button[aria-label="Frame"]', { checkCoverage: false })
     await page.keyboard.press('f')
     expect(await page.$('[data-drawing-hint]')).toBeNull()
     expect(await page.$eval('.stage', (el) => el.hasAttribute('inert'))).toBe(true)

@@ -116,7 +116,9 @@ page: [INDEX.md](INDEX.md).
 - Shutdown (`shutDown` in `server/shutdown.ts`, `persist.flush`): on SIGTERM (or SIGINT, or the test
   harness's `shutdown` message) the server stops taking work: the HTTP server stops listening, a
   request on a connection kept alive gets 503 with `Connection: close`, and every room socket is
-  closed with 1012 (restart), so browsers reconnect to the server taking over. The requests
+  closed with 1012 (restart), so browsers reconnect to the server taking over. The editor spreads
+  the first retry over 600–1,200 ms and doubles that range up to 10–20 seconds until the room
+  sends `init`. A new visit starts fresh (`src/lib/ws.ts`, `tests/pageWaits.test.ts`). The requests
   already running are let finish (all but a GET event stream, which lasts as long as its
   reader); one whose client went away is counted until its handler answers (a minute at most),
   and the writes callers await (a canvas or page copy, `awaited` in `persist.ts`) are waited for

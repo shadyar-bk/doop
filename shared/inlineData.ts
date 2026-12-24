@@ -1,10 +1,10 @@
 /**
- * Base64 in HTML an agent submits: data: URIs, and long blocks of base64 text that are
+ * Base64 in submitted HTML: data: URIs, and long blocks of base64 text that are
  * not one. A frame is stored whole, sent whole to every viewer on each edit and read whole
  * by agents, and every earlier state of it is kept whole too, so a font, picture or clip
  * pasted into it as base64 costs every one of those round-trips (one frame carried a 40 KB
- * TTF per weight). Agent writes that add one are refused with what to do instead; the
- * files go in by URL.
+ * TTF per weight). Full browser and import documents can move files to asset storage
+ * (server/frameAssets.ts). Other writes that add one are refused.
  *
  * This is the detection, pure so that whichever host runs a write runs it (the server, a canvas
  * actor). What to tell the agent, worded for the surface it wrote through, is the server's
@@ -13,11 +13,12 @@
  * Blocks without a data URI prefix can also contain embedded pictures or
  * compressed pages. Each saved version would carry another copy.
  *
- * Only what the write ADDS is refused: base64 the frame already holds (a PDF import embeds
- * its fonts this way) may be carried over by a rewrite or an edit around it, or an agent
- * could never touch such a frame again. A block may also come back smaller or in pieces (a
+ * Only what the write ADDS is refused. A rewrite can carry over files the frame already
+ * holds, e.g. older PDF imports. A block may also come back smaller or in pieces (a
  * span cut out of it, two blocks joined): what counts is how much of it the frame did not hold.
  */
+
+import { decodeQuotes } from './fonts.ts'
 
 /** Where an agent's write came from: the wording of a refusal, and what counts as already in
  *  the frame (`heldText` in shared/frameCommands.ts), depend on it. */
@@ -38,41 +39,107 @@ export const EMBEDDED = 'embedded/base64'
  *  that way (an integrity hash, an id, a signed URL's token) is a few hundred. */
 export const EMBEDDED_MIN_LENGTH = 4096
 
-const DATA_URI = /data:([a-z0-9.+-]+\/[a-z0-9.+-]+)?((?:;[a-z0-9-]+=[^;,"'()\s]*)*);base64,([a-z0-9+/=_-]*)/gi
+const DATA_URI =
+  /data:\s*([a-z0-9.+_-]+\/[a-z0-9.+_-]+)?(?:;\s*[a-z0-9_-]+(?:=(?:"[^"]*"|'[^']*'|[^;,"'()\s]*))?)*;\s*base64\s*,([a-z0-9+/=_-]*)/gi
+const DESCRIPTOR = /\s+(?:\d+w|(?:\d+\.)?\d+x)\s*(?=,|["'&])/iy
+
+// Inline styles can spell a quote as &quot;, &apos; or a numeric entity.
+// Decode only the delimiters so offsets still index the original HTML.
+const QUOTE_LENGTH = 6
+
+/** Share the exact URI boundaries between refusal and extraction. Quoted
+ * CSS and HTML values can contain wrapped base64. An unquoted src ends at
+ * whitespace, even if the following attribute looks like more base64. */
+function* dataUris(text: string) {
+  if (!/;\s*base64\s*,/i.test(text)) return
+  const pattern = new RegExp(DATA_URI)
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const start = match.index
+    const payloadStart = pattern.lastIndex - match[2]!.length
+    DESCRIPTOR.lastIndex = pattern.lastIndex
+    if (/\s/.test(text[pattern.lastIndex] ?? '') && !DESCRIPTOR.test(text)) {
+      const quote = decodeQuotes(text.slice(Math.max(0, start - QUOTE_LENGTH), start)).at(-1)
+      if (quote && /["'`]/.test(quote)) {
+        const wrapped = /[a-z0-9+/=_\t\n\f\r -]*/iy
+        wrapped.lastIndex = pattern.lastIndex
+        wrapped.test(text)
+        const close = decodeQuotes(text.slice(wrapped.lastIndex, wrapped.lastIndex + QUOTE_LENGTH))
+        if (close.startsWith(quote)) pattern.lastIndex = wrapped.lastIndex
+      }
+    }
+    const end = pattern.lastIndex
+    yield {
+      start,
+      end,
+      payloadStart,
+      uri: text.slice(start, end),
+      mime: (match[1] ?? 'application/octet-stream').toLowerCase(),
+      payload: text.slice(payloadStart, end),
+    }
+  }
+}
 
 /** What the frame already holds, or how to read it: read only once a candidate is found, and
  *  then once, since working out every form a frame was read in (`heldForms`) is not free. */
-export type Existing = string | (() => string)
+export type Existing = string | (() => string | string[])
+
+/** Count occurrences, so copying a legacy file many times cannot turn one
+ * grandfathered URL into a much larger document. */
+export function* base64DataUris(text: string, held: Existing) {
+  let remaining: Map<string, number> | undefined
+  for (const match of dataUris(text)) {
+    if (!remaining) {
+      remaining = new Map()
+      // Stored, compact and composed HTML are views of the same files.
+      const prior = typeof held === 'function' ? held() : held
+      for (const form of typeof prior === 'string' ? [prior] : prior) {
+        const counts = new Map<string, number>()
+        for (const { uri } of dataUris(form)) counts.set(uri, (counts.get(uri) ?? 0) + 1)
+        for (const [uri, count] of counts) remaining.set(uri, Math.max(count, remaining.get(uri) ?? 0))
+      }
+    }
+    const count = remaining.get(match.uri) ?? 0
+    if (count) remaining.set(match.uri, count - 1)
+    yield { ...match, carried: count > 0 }
+  }
+}
 
 /** The base64 in `submitted` that `existing` does not already hold: its data: URIs, and its
  *  blocks of base64 text that are not one. */
 export function newInlineData(submitted: string, held: Existing = ''): InlineData[] {
-  let read: string | undefined
+  let read: string | string[] | undefined
   const existingText = () => (read ??= typeof held === 'function' ? held() : held)
   const found: InlineData[] = []
   /* where each data: URI's payload ends, by where it starts: counted here, not again below */
   const payloads = new Map<number, number>()
-  if (/;base64,/i.test(submitted)) {
-    for (const match of submitted.matchAll(DATA_URI)) {
-      const payload = match[3] ?? ''
-      const end = match.index + match[0].length
-      payloads.set(end - payload.length, end)
-      const existing = existingText()
-      if (existing && existing.includes(match[0])) continue
-      found.push({
-        mime: (match[1] ?? 'application/octet-stream').toLowerCase(),
-        bytes: Math.floor((payload.length * 3) / 4),
-      })
-    }
+  for (const { mime, payload, payloadStart, end, carried } of base64DataUris(submitted, existingText)) {
+    payloads.set(payloadStart, end)
+    if (carried) continue
+    found.push({ mime, bytes: Math.floor((payload.length * 3) / 4) })
   }
   if (submitted.length < EMBEDDED_MIN_LENGTH) return found
+  let existing: string | undefined
+  let remaining = 0
   for (const run of base64Runs(submitted)) {
     /* only a real data: URI's payload is let through: `;base64,` in front of a block, with
        no `data:` before it, labels nothing */
     const uriEnd = payloads.get(run.start)
     if (uriEnd !== undefined && uriEnd >= run.end) continue
-    const existing = existingText()
-    const added = existing ? addedTo(submitted.slice(run.start, run.end), existing, run.chars) : run.chars
+    if (existing === undefined) {
+      const prior = existingText()
+      const forms = typeof prior === 'string' ? [prior] : prior
+      existing = forms.join('\n')
+      // A matched piece may be used only up to the size of the original blocks.
+      for (const form of forms)
+        remaining = Math.max(
+          remaining,
+          base64Runs(form).reduce((sum, block) => sum + block.chars, 0),
+        )
+    }
+    const added = remaining
+      ? Math.max(run.chars - remaining, addedTo(submitted.slice(run.start, run.end), existing, run.chars))
+      : run.chars
+    remaining -= Math.max(0, run.chars - added)
     if (added < EMBEDDED_MIN_LENGTH) continue
     found.push({ mime: EMBEDDED, bytes: Math.floor((added * 3) / 4) })
   }

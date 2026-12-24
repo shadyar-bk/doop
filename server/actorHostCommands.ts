@@ -33,6 +33,7 @@ import * as persist from './db/persist.ts'
 import { refreshResident } from './compactResident.ts'
 import { frameMeta, htmlLoaded } from './frameHtml.ts'
 import { describeInlineData } from './inlineData.ts'
+import { INLINE_REFUSAL } from './frameAssets.ts'
 import { libraryDryRunCommand } from './libraryAttachment.ts'
 import { frameMetaError } from './pageTools.ts'
 import { renderActorFrame, sameDefinitions } from './actorRender.ts'
@@ -300,7 +301,8 @@ export function missing(command: CanvasWrite): unknown {
 }
 
 function inlineText(refusal: Extract<DryRunRefusal, { kind: 'inline' }>, surface: 'mcp' | 'resident' | undefined) {
-  return describeInlineData(refusal.found as InlineData[], surface ?? 'mcp') ?? 'Refused: inline data'
+  if (!surface) throw new WriteRefusedError(INLINE_REFUSAL)
+  return describeInlineData(refusal.found as InlineData[], surface) ?? 'Refused: inline data'
 }
 
 /** A refusal the actor answered (nothing written), as the local host answers or throws it. */

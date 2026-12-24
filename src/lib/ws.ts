@@ -31,6 +31,8 @@ let currentCanvasId: string | null = null
 /* joined without a session, as a guest on a link-shared canvas */
 let joinedAsGuest = false
 let retryTimer: number | null = null
+const FIRST_RETRY_MS = 1200
+let retryWindow = FIRST_RETRY_MS
 /* the server build this page first connected under; survives reconnects */
 let loadedBuild: string | null = null
 /* the socket has had its `init`: pages may be asked for on it */
@@ -64,6 +66,8 @@ const PAGE_RETRY_MS = 2000
 const PAGE_WAIT_MS = 30_000
 
 export function connect(canvasId: string, guest = false) {
+  cancelRetry()
+  retryWindow = FIRST_RETRY_MS
   currentCanvasId = canvasId
   joinedAsGuest = guest
   /* a fresh attempt for a (possibly different) id — any not-found from a
@@ -72,11 +76,16 @@ export function connect(canvasId: string, guest = false) {
   open()
 }
 
+function cancelRetry() {
+  if (retryTimer !== null) window.clearTimeout(retryTimer)
+  retryTimer = null
+}
+
 export function disconnect() {
   currentCanvasId = null
   stopViews()
   stopActorReads()
-  if (retryTimer) window.clearTimeout(retryTimer)
+  cancelRetry()
   socket?.close()
   socket = null
 }
@@ -162,7 +171,14 @@ function open() {
       return
     }
     if (currentCanvasId) {
-      retryTimer = window.setTimeout(open, 1200)
+      /* A restart disconnects all editors at once. Spread out their joins,
+         even on the first retry, and back off until a room actually answers. */
+      const delay = retryWindow * (0.5 + Math.random() / 2)
+      retryWindow = Math.min(20_000, retryWindow * 2)
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null
+        open()
+      }, delay)
     }
   }
 }
@@ -347,6 +363,7 @@ function handle(msg: ServerMessage) {
   const me = getIdentity().clientId
   switch (msg.type) {
     case 'init':
+      retryWindow = FIRST_RETRY_MS
       /* a reconnect that lands on a different build means this page is
          running a stale bundle — offer a reload instead of forcing one,
          so in-progress work is never yanked away */

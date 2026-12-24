@@ -12,8 +12,8 @@ its writes end up.
 
 Each HTTP request to `/mcp` builds a fresh server and discards it with the response. Doop remembers the
 client name by a hash of the credential and falls back to the registered OAuth application name.
-When Glassray is enabled, recent calls and the last canvas belong to one server instance. A reaction
-sent in a separate request cannot inherit a canvas from an earlier call.
+When Glassray is enabled, recent calls belong to one server instance. Each call identifies its
+own canvas directly or through a frame.
 
 The app's Connect AI dialog walks a person through each client:
 
@@ -122,19 +122,17 @@ invisible draft shown on commit, a paged HTML read, and marking a person's reply
 ## The tool catalogue
 
 The server registers the tools below. Integration tools check the person's connection when called.
-`pass_on_user_reaction` is available only when Glassray signals are enabled.
 Nearly every tool also takes `agent_name`. **R** reads, **W** changes a canvas or other Doop
 state, **X** reaches outside Doop (a third-party service, the person's connected account, or the Doop team).
 
-### Session and the Doop team (5)
+### Session and the Doop team (4)
 
-| Tool                    | What it does                                                   | Kind |
-| ----------------------- | -------------------------------------------------------------- | ---- |
-| `get_guide`             | Returns a guide topic; `doop-instructions` comes first         | R    |
-| `set_status`            | Shows what the agent is doing and starts a task in its history | W    |
-| `report_issue`          | Tells the Doop team where Doop got in the way                  | X    |
-| `share_feedback`        | Ideas, improvements and praise for the Doop team               | X    |
-| `pass_on_user_reaction` | Passes on what the person said about the agent's work          | X    |
+| Tool             | What it does                                                   | Kind |
+| ---------------- | -------------------------------------------------------------- | ---- |
+| `get_guide`      | Returns a guide topic; `doop-instructions` comes first         | R    |
+| `set_status`     | Shows what the agent is doing and starts a task in its history | W    |
+| `report_issue`   | Tells the Doop team where Doop got in the way                  | X    |
+| `share_feedback` | Ideas, improvements and praise for the Doop team               | X    |
 
 ### Canvases and pages (16)
 
@@ -254,7 +252,7 @@ Frames carry markup, never files: pictures and fonts come in as URLs Doop serves
 | `list_backgrounds` | Curated backgrounds with ready CSS                      | R    |
 | `search_icons`     | Icon search                                             | R, X |
 | `search_logos`     | A brand's real logo                                     | R, X |
-| `generate_image`   | Generates an image on the person's model account        | W, X |
+| `generate_image`   | Generates an image and saves it as a canvas asset       | W, X |
 | `upload_asset`     | Stores a file from a URL, an upload link, or small data | W, X |
 | `upload_font`      | Adds a font to the library the canvas designs with      | W, X |
 
