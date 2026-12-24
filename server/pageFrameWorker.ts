@@ -23,8 +23,8 @@ export default function prepare({ canvasId, id, stored, defs, limits }: Input) {
   // Report from the server, where the per-process limiter and telemetry live.
   // A repeated broken reference should not generate an unbounded reply.
   const notices = new Map<Exclude<WakeNotice['kind'], 'placeheld'>, string | undefined>()
-  let lookups: Set<string> | undefined = new Set()
   const trace: WakeTrace = { spans: [], used: new Set() }
+  let lookups: Set<string> | undefined = new Set()
   const {
     html: view,
     upgraded,
@@ -33,11 +33,11 @@ export default function prepare({ canvasId, id, stored, defs, limits }: Input) {
   } = readStored(stored, defs, id, {
     budget,
     limits,
+    trace,
     lookup(ref) {
       if (!lookups) return
       if (ref.length > MAX_REF_CHARS || lookups.add(ref).size > MAX_LOOKUPS) lookups = undefined
     },
-    trace,
     notify(_, notice) {
       if (notice.kind !== 'placeheld') notices.set(notice.kind, 'id' in notice ? notice.id : undefined)
     },

@@ -1335,7 +1335,7 @@ function AgentNode({
             variant="bare"
             inputSize="auto"
             placeholder={t('automations.untitledTask')}
-            className="w-full text-copy font-semibold md:text-copy"
+            className="w-full text-copy font-semibold desktop:text-copy"
             onChange={(e) => onChange({ title: e.target.value })}
           />
         </div>
@@ -1345,7 +1345,7 @@ function AgentNode({
         {skillMenu.menu}
         <Textarea
           ref={promptRef}
-          className="min-h-[74px] w-full rounded-control px-[11px] py-2.5 text-copy md:text-copy"
+          className="min-h-[74px] w-full rounded-control px-[11px] py-2.5 text-copy desktop:text-copy"
           value={step.prompt}
           {...promptLimit.inputProps}
           placeholder={t('automations.agentPromptPlaceholder')}

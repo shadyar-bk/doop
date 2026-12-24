@@ -7,8 +7,6 @@ export const panels: Catalog['panels'] = {
   layersCollapseAll: 'Recolher tudo',
   layersNewFrame: 'Novo frame',
   layersEmpty: 'Nenhum frame ainda. Pressione + para adicionar um ou peça um design ao agente.',
-  layersNoMatch: 'Nada corresponde a “{query}”.',
-  layersSearch: 'Buscar camadas',
   layersRailAria: 'Painel de camadas',
   layersTabsAria: 'Camadas, componentes e tokens',
   layersTabTokens: 'Tokens',
@@ -45,9 +43,6 @@ export const panels: Catalog['panels'] = {
   statusCategories: 'Categorias',
   statusEmpty: 'Nenhum frame corresponde a este filtro.',
   statusSelect: 'Selecionar {frame} em {page}',
-  pagesFind: 'Buscar nas páginas',
-  pagesFindPlaceholder: 'Buscar…',
-  pagesFindClose: 'Fechar busca',
 
   memoryIntro: 'Mantenha as regras de design e as decisões juntas neste canvas.',
   memoryRules: 'Regras',

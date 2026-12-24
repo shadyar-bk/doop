@@ -205,10 +205,8 @@ export function wakingHtml(
   return readingIds(options, () => wake(stored, defs, where, report, notify, options)) as ExpandedHtml
 }
 
-interface WakeOptions {
+interface WakeOptions extends Pick<ReadOptions, 'trace' | 'lookup'> {
   maxExpansionChars?: number
-  trace?: WakeTrace
-  lookup?: ReadOptions['lookup']
 }
 
 function wake(
@@ -292,9 +290,6 @@ export interface ReadOptions {
   limits?: ParseLimits
   /** where what the read has to say goes; logged, without one */
   notify?: WakeNotify
-  /** Every component reference consulted during expansion or revision checks,
-   * including unresolved references. A worker uses these to validate its result. */
-  lookup?: (ref: string) => void
   /**
    * For a write. Two things a reader is answered that a strict read throws instead: the
    * parse budget stopping the read (`ParseBudgetError`), where a reader gets placeholders
@@ -309,6 +304,9 @@ export interface ReadOptions {
   ownIds?: boolean
   /** noted as the frame renders; without meaning when the read says it `failed` or lost any */
   trace?: WakeTrace
+  /** Every component reference consulted during expansion or revision checks,
+   * including unresolved references. A worker uses these to validate its result. */
+  lookup?: (ref: string) => void
 }
 
 /** Rendering a stored frame threw, and reading it with its references as placeholders threw

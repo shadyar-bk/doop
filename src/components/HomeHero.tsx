@@ -318,7 +318,7 @@ export function HomeHero({
             {...skillMenu.inputProps}
             {...promptLimit.inputProps}
             onKeyDown={onKeyDown}
-            className="min-h-[52px] text-lead placeholder:text-ink-ghost md:text-lead"
+            className="min-h-[52px] text-lead placeholder:text-ink-ghost desktop:text-lead"
           />
           {promptLimit.notice}
           <div className="mt-1 flex items-center gap-3 text-body text-ink-soft md:gap-5">
@@ -478,7 +478,7 @@ function DraftsMenu({ drafts, onPick }: { drafts: DraftCount; onPick: (n: DraftC
                 }
               }}
               style={{ width: `${Math.max(2, custom.length) + 1}ch` }}
-              className="text-center font-mono tabular-nums md:text-body"
+              className="text-center font-mono tabular-nums desktop:text-body"
             />
             <IconButton size="sm" aria-label={t('home.draftsMore')} onClick={() => step(1)}>
               <PlusIcon width={12} height={12} />
