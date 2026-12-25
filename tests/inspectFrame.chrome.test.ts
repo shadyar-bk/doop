@@ -1,6 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CAPTURE_DELAY_MS } from '../server/renderLimits.ts'
 import { findBrowserPath, inspectFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Frame } from '../shared/types.ts'
@@ -51,6 +52,30 @@ const CLEAN = frame(`
 `)
 
 describe.skipIf(!findBrowserPath())('inspectFrame', () => {
+  it('skips the capture delay only for static layouts', async () => {
+    const timer = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      await inspectFrame(FAULTY)
+      expect(timer).not.toHaveBeenCalledWith(expect.any(Function), DEFAULT_CAPTURE_DELAY_MS)
+
+      const scripted = frame(`
+        <p>Loading</p>
+        <script>
+          setTimeout(() => document.querySelector('p').textContent = 'Ready', 50)
+          document.currentScript.remove()
+        </script>`)
+      const result = await inspectFrame(scripted, { selectors: ['p'] })
+      expect(result.elements[0]?.text).toBe('Ready')
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), DEFAULT_CAPTURE_DELAY_MS)
+
+      timer.mockClear()
+      await inspectFrame(frame('<style>@keyframes fade {to {opacity:0}} p {animation:fade 2s}</style><p>Moving</p>'))
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), DEFAULT_CAPTURE_DELAY_MS)
+    } finally {
+      timer.mockRestore()
+    }
+  }, 30_000)
+
   it('reports text past the edge, cut off by its box, and overlapping', async () => {
     const { problems, problemCount } = await inspectFrame(FAULTY)
     const byType = (type: string) => problems.filter((p) => p.type === type)
