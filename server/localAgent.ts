@@ -8,9 +8,7 @@ import {
   type LocalAgentKind,
 } from '../shared/localAgent.ts'
 import { Router, type Request, type Response } from 'express'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { CallToolRequestSchema, ListToolsRequestSchema, type ContentBlock } from '@modelcontextprotocol/sdk/types.js'
+import { serveAgentMcp } from './agentMcp.ts'
 import { z } from 'zod'
 import { localAgentRuns } from './localAgentRuns.ts'
 import { getLocalAgentPreference, saveLocalAgentPreference } from './localAgentPreferences.ts'
@@ -174,36 +172,5 @@ export async function handleLocalAgentMcp(req: Request<{ id: string }>, res: Res
     res.status(403).json({ error: 'Local run unavailable' })
     return
   }
-  if (req.method !== 'POST') {
-    res.status(405).end()
-    return
-  }
-  const server = new Server({ name: 'doop', version: '1.0.0' }, { capabilities: { tools: {} } })
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: run.request.tools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.input_schema,
-    })),
-  }))
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const result = await localAgentRuns.execute(id, token, params.name, params.arguments ?? {})
-    const content: ContentBlock[] = []
-    if (typeof result.content === 'string') content.push({ type: 'text', text: result.content })
-    else
-      for (const block of result.content ?? []) {
-        if (block.type === 'text') content.push({ type: 'text', text: block.text })
-        else if (block.type === 'image' && block.source.type === 'base64') {
-          content.push({ type: 'image', data: block.source.data, mimeType: block.source.media_type })
-        }
-      }
-    return { content, isError: !!result.is_error }
-  })
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
-  res.on('close', () => {
-    void transport.close()
-    void server.close()
-  })
-  await server.connect(transport)
-  await transport.handleRequest(req, res, req.body)
+  return serveAgentMcp(req, res, run.request.tools, (name, input) => localAgentRuns.execute(id, token, name, input))
 }
