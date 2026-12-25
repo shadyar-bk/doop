@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { runCanvasWrite } from '../../canvasWrites.ts'
+import { replacementVersion, runCanvasWrite } from '../../canvasWrites.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../assets.ts'
 import { COMPOSE_CHECK } from '../../guide.ts'
@@ -152,13 +152,14 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html, fit_to_content, agent_name }) => {
+    async ({ frame_id, html, expected_updated_at, fit_to_content, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       /* refused there if it adds inline data: every form the agent may have read the frame in
          counts as what it already held, so a rewrite of the full form carries over what the
          canvas supplies to it (server/canvasWrites.ts) */
       const saved = await saveDocument(current, {
+        ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame'),
         html,
         actor: actorFrom(agent_name),
         surface: 'mcp',
@@ -209,20 +210,28 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         html_chunk: z
           .string()
           .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
+        expected_updated_at: TOOL_SHAPES.set_frame_html.expected_updated_at.describe(
+          'On start=true, pass updatedAt from get_frame when replacing an edited frame. Omit on later chunks.',
+        ),
         start: z.boolean().optional().describe('true on the first chunk — clears the frame and starts the live stream'),
         done: z.boolean().optional().describe('true on the final chunk — ends the live stream'),
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html_chunk, start, done, agent_name }) => {
+    async ({ frame_id, html_chunk, expected_updated_at, start, done, agent_name }) => {
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
+      if (!start && expected_updated_at !== undefined)
+        return err(
+          'Pass expected_updated_at only with start=true. For a continuation, check the current stream with get_frame and omit the field.',
+        )
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
       const appended = await runCanvasWrite(current.canvasId, {
         type: 'append-frame-html',
         frameId: frame_id,
         chunk: html_chunk,
+        ...(start ? { ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame') } : {}),
         actor: actorFrom(agent_name),
         ...(start !== undefined ? { start } : {}),
         ...(done !== undefined ? { done } : {}),
