@@ -42,7 +42,7 @@ const CATEGORY_HINT: Record<FrameStatusCategory, PlainMessageKey> = {
 
 /** Who set the frame's status (and through which agent), and when; for a
  *  sign-off an edit reopened, who had approved it. */
-function statusLine(t: Translate, frame: Frame): string | undefined {
+export function statusLine(t: Translate, frame: Frame): string | undefined {
   const approval = frame.approval
   if (!approval) return undefined
   const name = approval.approvedVia
@@ -67,13 +67,13 @@ export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; c
   return (
     <Badge
       tone={reopened ? 'banned' : 'outline'}
-      className="shrink-0"
+      className="max-w-full shrink-0"
       title={`${label} · ${statusLine(t, frame)}`}
       aria-label={label}
       data-status={status.id}
     >
       {reopened ? <ClockIcon className="size-3" aria-hidden /> : <StatusDot status={status} />}
-      {!compact && label}
+      {!compact && <span className="truncate">{label}</span>}
     </Badge>
   )
 }

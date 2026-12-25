@@ -78,6 +78,13 @@ page: [INDEX.md](INDEX.md).
   identical matches, goes on to the first match after the new text, and Replace all is one undo step across frames. The state is the store's (`find`, `findQuery`): ⌘F opens a collapsed panel (a phone's
   sheet) for as long as Find is open, without changing the saved choice; Esc or ✕ goes back to the lists. Tests:
   `find.test.ts`, `findPanel.test.tsx`, `findText.test.ts`.
+- Frame statuses in the right panel (`FrameStatusPanel.tsx`). The Review tab beside Comments and its rail
+  shortcut count the review category, including reopened approvals once. Pages and Layers stay visible on the left.
+  `frameStatusFilter.ts` counts every status and category from room metadata, even on unloaded pages,
+  and orders matches by page then reading order. The panel renders
+  40 at a time. A result uses `openFrame` and closes the phone sheet. Checks are independent of
+  canvas selection and drop on revision or filter changes. Only `canApproveOpenCanvas` gets the checklist, which
+  calls `setFramesStatus`. Tests in `frameStatusFilter.fast.test.ts` and `frameStatusPanel.browser.test.ts`.
 
 ## Camera and view
 
@@ -213,6 +220,7 @@ page: [INDEX.md](INDEX.md).
   tools to its right. The collapse button or Escape in the header restores the two islands
   (`canvasToolRail.browser.test.ts`). Getting started aligns under the tools when it fits.
   On the right, the Inspector shortcut sits in its own island above the Agents tabs.
+  Viewers and commenters have the Comments and Review tabs.
   Each island hides while its panel is open. `docked` makes Layers, the tool rail, the icon islands, the Inspector /
   element panel and Agents flush columns (`Panel surface="docked"`), the bar a solid strip
   (`TopBar variant="docked"`), and the stage itself the gap between them (`Stage bounds`), so its

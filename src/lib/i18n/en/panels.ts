@@ -36,6 +36,13 @@ export const panels = {
   pagesSaveFailed: 'Could not save pages',
   pagesDuplicateFailed: 'Could not duplicate the page',
   pagesResize: 'Resize pages',
+  statusOpen: 'Frame statuses · Review {count}',
+  statusWaiting: '{count} in review',
+  statusFilter: 'Filter by status',
+  statusAll: 'All frames',
+  statusCategories: 'Categories',
+  statusEmpty: 'No frames match this filter.',
+  statusSelect: 'Select {frame} on {page}',
 
   memoryIntro: 'Keep design rules and decisions together on this canvas.',
   memoryRules: 'Rules',
