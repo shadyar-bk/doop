@@ -29,6 +29,7 @@ import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Automation, Step } from '../shared/automations.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 
+const workflowChecks = vi.hoisted(() => [] as unknown[])
 const sqlQueries = vi.hoisted(() => [] as string[])
 
 vi.mock('../server/db/index.ts', async () => {
@@ -39,7 +40,10 @@ vi.mock('../server/db/index.ts', async () => {
     db: drizzle(await migratedPglite(), {
       schema,
       logger: {
-        logQuery: (query: string) => {
+        logQuery: (query: string, params: unknown[]) => {
+          // Only the queue's unbounded run lookup, not the later check under the row lock.
+          if (query.includes('from "automation_runs"') && params.length === 2 && params[1] === 'running')
+            workflowChecks.push(params[0])
           sqlQueries.push(query)
         },
       },
@@ -154,6 +158,37 @@ async function runs(id: string) {
 async function rawRun(id: string) {
   return (await db.select().from(automationRuns).where(eq(automationRuns.automationId, id)))[0]!
 }
+
+it('discovers workflows in one read even when only schedules are enabled', async () => {
+  const scheduled = await workflow()
+  await db
+    .update(automations)
+    .set({ trigger: { type: 'schedule' } })
+    .where(eq(automations.id, scheduled.id))
+  sqlQueries.length = 0
+  await tickWorkflows()
+  expect(sqlQueries).toHaveLength(1)
+})
+
+it('checks running workflows first, including disabled ones, and checks overlapping approvals once', async () => {
+  const waiting = await workflow()
+  const running = await workflow()
+  const disabled = await workflow()
+  await db.update(automations).set({ enabled: false }).where(eq(automations.id, disabled.id))
+  await db.insert(automationRuns).values(
+    [running, disabled].map(({ id }) => ({
+      id,
+      automationId: id,
+      startedAt: Date.now(),
+      status: 'running',
+      leaseUntil: Date.now() + 60_000,
+    })),
+  )
+  workflowChecks.length = 0
+  await tickWorkflows()
+  expect(workflowChecks.slice(0, 2)).toEqual(expect.arrayContaining([running.id, disabled.id]))
+  expect(workflowChecks.slice(2)).toEqual([waiting.id])
+})
 
 it('batches only approved designs, posts once, and keeps receipts when run history is removed', async () => {
   const a = await workflow()
