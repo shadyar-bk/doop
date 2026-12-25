@@ -36,6 +36,13 @@ export const panels: Catalog['panels'] = {
   pagesSaveFailed: 'Não foi possível salvar as páginas',
   pagesDuplicateFailed: 'Não foi possível duplicar a página',
   pagesResize: 'Redimensionar páginas',
+  statusOpen: 'Status de frames · Revisão {count}',
+  statusWaiting: '{count} em revisão',
+  statusFilter: 'Filtrar por status',
+  statusAll: 'Todos os frames',
+  statusCategories: 'Categorias',
+  statusEmpty: 'Nenhum frame corresponde a este filtro.',
+  statusSelect: 'Selecionar {frame} em {page}',
 
   memoryIntro: 'Mantenha as regras de design e as decisões juntas neste canvas.',
   memoryRules: 'Regras',

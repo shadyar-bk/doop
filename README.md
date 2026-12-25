@@ -260,13 +260,18 @@ based on sibling positions can change when the HTML is restructured.
 
 ## Approve screens for development
 
-Select a frame and turn on **Development → Mark as approved** in the inspector,
-or right-click one or more frames and choose **Mark ready for dev**. A green badge
-appears above the screen and in Layers. Hover the toggle row or a badge to see
-who approved it and when. Turn the toggle off to move an approved screen back to draft.
+Choose **Review** beside **Comments** in the right panel. Its badge counts every
+frame in review across the canvas, including designs that changed after sign-off.
+When the panel is closed, use the checklist icon on the right. On a phone, look at the top right.
 
-Changing the HTML or frame dimensions switches an approved screen to **Needs review**;
-review it and turn **Mark as approved** on again. Moving, renaming, hiding, locking, or moving
+Filter by category, by a workspace status or by **Changed since approval**. Each
+option shows its count. Choose a frame to jump to it, or check one or more frames
+across pages and choose **Set status**. Shift-click checks a range. Press Esc in
+the list to close the panel. You can also set a frame’s status in the Inspector or
+from the context menu. Workspace approval permissions apply in all three places.
+
+Changing the HTML or dimensions of an approved or implemented frame sends it
+back to review. Moving, renaming, hiding, locking, or moving
 between pages keeps approval. Copies start as drafts. An approval checks the frame
 revision so a concurrent edit cannot accidentally be approved, and waits for live
 design streams to finish.

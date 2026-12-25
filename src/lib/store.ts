@@ -34,7 +34,7 @@ import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } 
 import { useCamera, type Viewport } from './camera'
 import { readCanvasLayout } from '../hooks/use-mobile'
 
-export type PanelTab = 'tasks' | 'comments' | 'activity' | 'memory'
+export type PanelTab = 'tasks' | 'comments' | 'review' | 'activity' | 'memory'
 
 export interface CommentReplyDraft {
   text: string
