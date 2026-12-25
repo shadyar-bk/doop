@@ -51,7 +51,17 @@ const RUNS_KEEP = 100
 /* ------------------------------------------------------------------ */
 /* Rows                                                                */
 
-function toRun(row: RunRow): AutomationRun {
+const summaryColumns = {
+  id: automationRuns.id,
+  automationId: automationRuns.automationId,
+  startedAt: automationRuns.startedAt,
+  status: automationRuns.status,
+  summary: automationRuns.summary,
+  failure: automationRuns.failure,
+}
+type RunSummary = Pick<RunRow, keyof typeof summaryColumns>
+
+function toRun(row: Omit<RunRow, 'state' | 'leaseUntil'>): AutomationRun {
   return {
     id: row.id,
     automationId: row.automationId,
@@ -65,19 +75,17 @@ function toRun(row: RunRow): AutomationRun {
   }
 }
 
-async function lastRuns(ids: string[]): Promise<Map<string, RunRow>> {
-  const out = new Map<string, RunRow>()
-  if (ids.length === 0) return out
+async function lastRuns(ids: string[]): Promise<Map<string, RunSummary>> {
+  if (ids.length === 0) return new Map()
   const rows = await db
-    .select()
+    .selectDistinctOn([automationRuns.automationId], summaryColumns)
     .from(automationRuns)
     .where(inArray(automationRuns.automationId, ids))
-    .orderBy(desc(automationRuns.startedAt))
-  for (const r of rows) if (!out.has(r.automationId)) out.set(r.automationId, r)
-  return out
+    .orderBy(automationRuns.automationId, desc(automationRuns.startedAt))
+  return new Map(rows.map((row) => [row.automationId, row]))
 }
 
-function toAutomation(row: AutomationRow, last: RunRow | undefined): Automation {
+function toAutomation(row: AutomationRow, last: RunSummary | undefined): Automation {
   return {
     id: row.id,
     name: row.name,
@@ -361,19 +369,29 @@ export async function deleteAutomation(ownerId: string, id: string): Promise<boo
 }
 
 export async function listRuns(ownerId: string, id: string, before?: number): Promise<AutomationRun[] | undefined> {
-  const row = await getRow(ownerId, id)
-  if (!row) return undefined
+  // Keep the cutoff in the join so an empty page still proves ownership.
   const rows = await db
-    .select()
-    .from(automationRuns)
-    .where(
-      before
-        ? and(eq(automationRuns.automationId, id), lte(automationRuns.startedAt, before - 1))
-        : eq(automationRuns.automationId, id),
+    .select({
+      run: {
+        ...summaryColumns,
+        endedAt: automationRuns.endedAt,
+        error: automationRuns.error,
+        canvasId: automationRuns.canvasId,
+      },
+    })
+    .from(automations)
+    .leftJoin(
+      automationRuns,
+      and(
+        eq(automationRuns.automationId, automations.id),
+        before ? lte(automationRuns.startedAt, before - 1) : undefined,
+      ),
     )
+    .where(and(eq(automations.id, id), eq(automations.ownerId, ownerId)))
     .orderBy(desc(automationRuns.startedAt))
     .limit(RUNS_PAGE)
-  return rows.map(toRun)
+  if (!rows.length) return undefined
+  return rows.flatMap(({ run }) => (run ? [toRun(run)] : []))
 }
 
 /* ------------------------------------------------------------------ */
