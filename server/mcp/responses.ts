@@ -8,14 +8,14 @@ import { componentWriteNotes } from '../componentTools.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 
 export function text(data: unknown) {
-  return { content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }] }
+  return { content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data) }] }
 }
 
 /** Result payload plus a workflow nudge the agent reads at its decision point. */
 export function textWithNudge(data: unknown, nudge: string) {
   return {
     content: [
-      { type: 'text' as const, text: JSON.stringify(data, null, 2) },
+      { type: 'text' as const, text: JSON.stringify(data) },
       { type: 'text' as const, text: nudge },
     ],
   }
