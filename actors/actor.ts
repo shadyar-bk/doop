@@ -1922,6 +1922,7 @@ export type DryRunStreamCommand =
   | ({
       type: 'append-frame-html'
       frameId: string
+      ifUpdatedAt?: number
       chunk: string
       actor: DryRunStreamWriter
       start?: boolean
@@ -2011,6 +2012,8 @@ function streamAnswer(
 ): DryRunAnswer {
   if (!outcome.ok) {
     if ('missing' in outcome) return { ok: false, revision, refusal: { kind: 'missing' } }
+    if ('conflict' in outcome)
+      return { ok: false, revision, refusal: { kind: 'conflict', updatedAt: outcome.conflict.updatedAt } }
     const found = outcome.inline.map(({ mime, bytes }) => ({ mime, bytes }))
     return { ok: false, revision, refusal: { kind: 'inline', found, completes: outcome.completes } }
   }
