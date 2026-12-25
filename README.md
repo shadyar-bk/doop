@@ -56,7 +56,8 @@ Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** mode
   style rules that every agent follows.
 - **Private by default** — invite collaborators by email or share a link that can view, comment
   or edit; agents inherit exactly their human's access.
-- **Self-host in one command** — `docker compose up`, or `bun run dev` with zero configuration
+- **Self-host** — [protect existing uploads before upgrading](docs/compose-upgrade.md).
+  For a fresh install use the Docker instructions below, or `bun run dev` with zero configuration
   (embedded Postgres, no external services required).
 
 ## Works with any agent
@@ -112,10 +113,18 @@ The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model acc
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
 yourself over MCP need no key.
 
-Or self-host the production build with Docker:
+Or self-host the production build with Docker. Compose keeps PostgreSQL in `doop-pg` and local uploads
+in `doop-data` at `/app/data`. Back up both volumes. Removing volumes with `down -v` deletes that data.
+
+> **Upgrading an existing installation?** [Protect your uploads first](docs/compose-upgrade.md).
+> Adding the mount can replace the old app container and erase the only copy of your images and fonts.
+
+For a new installation, generate the secret once, keep it in your secret manager and supply the same
+`BETTER_AUTH_SECRET` on every start.
 
 ```bash
-BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgres on :4400
+export BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:?Set your saved secret first}"
+docker compose up -d   # app + Postgres on :4400
 ```
 
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
