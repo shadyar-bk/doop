@@ -128,6 +128,55 @@ it('rejects an otherwise correct button rename that also resizes the screen', as
   expect(await check(1)).toBeTruthy()
 })
 
+describe('card text edits', () => {
+  function cards(label: string, description: string, price: string): CanvasState {
+    const screen = (name: string, texts: string[]) => {
+      const instances = texts.map((text, i) => ({
+        instance_id: `card${i}`,
+        component: 'Card',
+        component_id: 'card',
+        props: { text },
+        overridden_parts: [],
+      }))
+      return {
+        id: name,
+        name,
+        box: '{}',
+        instances,
+        html: instances
+          .map((i) => `<doop-use component="Card" id="${i.instance_id}" text="${i.props.text}"></doop-use>`)
+          .join(''),
+        composed: texts
+          .map((text, i) => copy('card', i, `<p>${text}</p><button class="btn">${label}</button>`))
+          .join(''),
+      }
+    }
+    return {
+      frames: [
+        screen('Home', [description, 'Live cursors', 'Agent ready']),
+        screen('Pricing', ['Free', price, 'Team']),
+      ],
+      components: [component('card', 'Card')],
+    }
+  }
+
+  const original = 'Everyone sees changes as they happpen.'
+  const before = cards('Learn more', original, '$24 a month')
+
+  it('requires the complete corrected sentence', async () => {
+    const check = (text: string) => task('typo').check(before, cards('Learn more', text, '$24 a month'), noLook)
+    expect(await check('Everyone sees changes as they happen.')).toBeUndefined()
+    expect(await check('as they happen.')).toBeTruthy()
+  })
+
+  it('rejects a changed price even when all six nested buttons were renamed', async () => {
+    const check = (price: string) =>
+      task('replace-in-copies').check(before, cards('Read more', original, price), noLook)
+    expect(await check('$24 a month')).toBeUndefined()
+    expect(await check('$42 a month')).toBeTruthy()
+  })
+})
+
 describe('deleting Icon', () => {
   const icon = component('icon', 'Icon')
   const card = component('card', 'Card')
