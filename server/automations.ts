@@ -1,5 +1,5 @@
 import express from 'express'
-import { and, desc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from './db/index.ts'
 import { automationApprovals, automationRuns, automations, tasks } from './db/schema.ts'
@@ -842,17 +842,19 @@ function enqueueWorkflow(id: string): Promise<void> {
 }
 
 export async function tickWorkflows(): Promise<void> {
-  const [active, enabled] = await Promise.all([
-    db.select({ id: automationRuns.automationId }).from(automationRuns).where(eq(automationRuns.status, 'running')),
-    db
-      .select({ id: automations.id, trigger: automations.trigger })
-      .from(automations)
-      .where(eq(automations.enabled, true)),
-  ])
-  const ids = new Set([
-    ...active.map((run) => run.id),
-    ...enabled.filter((row) => row.trigger.type === 'approval').map((row) => row.id),
-  ])
+  // One round trip per poll. Keep running jobs first even if their automation was disabled.
+  const rows = await db
+    .select({ id: automationRuns.automationId, priority: sql<number>`0`.as('priority') })
+    .from(automationRuns)
+    .where(eq(automationRuns.status, 'running'))
+    .unionAll(
+      db
+        .select({ id: automations.id, priority: sql<number>`1`.as('priority') })
+        .from(automations)
+        .where(and(eq(automations.enabled, true), sql`${automations.trigger}->>'type' = 'approval'`)),
+    )
+    .orderBy(sql`priority`)
+  const ids = new Set(rows.map((row) => row.id))
   await Promise.all([...ids].map(enqueueWorkflow))
 }
 
