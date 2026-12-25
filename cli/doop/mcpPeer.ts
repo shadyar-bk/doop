@@ -22,6 +22,7 @@ interface Answer {
     protocolVersion?: unknown
     content?: { type: string; text?: string }[]
     isError?: boolean
+    nextCursor?: string
     tools?: { name: string }[]
   }
   error?: { message?: string }
@@ -175,7 +176,18 @@ export async function connectPeer(target: string, what: string, token?: string):
   }
   return {
     async tools() {
-      return ((await ask('tools/list', {})).result?.tools ?? []).map((tool) => tool.name)
+      const names: string[] = []
+      const seen = new Set<string>()
+      let cursor: string | undefined
+      for (;;) {
+        const { result } = await ask('tools/list', cursor === undefined ? {} : { cursor })
+        for (const tool of result?.tools ?? []) names.push(tool.name)
+        cursor = result?.nextCursor
+        if (cursor === undefined) break
+        if (typeof cursor !== 'string' || seen.has(cursor)) throw new CliError(`${what}: invalid tools/list cursor`)
+        seen.add(cursor)
+      }
+      return names
     },
     async call(tool, args) {
       const { result } = await ask('tools/call', { name: tool, arguments: args })
