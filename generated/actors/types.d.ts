@@ -1119,6 +1119,7 @@ type DryRunStreamCommand =
     | ({
           type: "append-frame-html"
           frameId: string
+          ifUpdatedAt?: number
           chunk: string
           actor: DryRunStreamWriter
           start?: boolean
