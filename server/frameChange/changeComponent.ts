@@ -108,6 +108,7 @@ function recordingHost({ input, prior, snapshot, saved, effects }: Recording): C
   }
   return {
     ...snapshot,
+    tokens: () => supplies.tokens,
     by,
     agent,
     frame: (id) => frames.get(id),
