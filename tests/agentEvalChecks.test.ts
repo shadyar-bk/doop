@@ -157,3 +157,39 @@ describe('deleting Icon', () => {
     expect(await check(moved)).toBeTruthy()
   })
 })
+
+describe('edits to one copy', () => {
+  function home(name: string, props: Record<string, string>, overridden_parts: string[] = []): CanvasState {
+    const id = 'c1'
+    const content = props.label ?? [props.title, props.text].join(' ')
+    const composed = `<div data-doop-instance="c" data-doop-id="${id}" data-name="${props.name ?? ''}">${content}</div>`
+    const instances = [{ instance_id: id, component: name, component_id: 'c', props, overridden_parts }]
+    const html = `<doop-use component="${name}" id="${id}"></doop-use>`
+    return {
+      frames: [{ id: 'home', name: 'Home', html, composed, instances, box: '{}' }],
+      components: [component('c', name)],
+    }
+  }
+
+  it('allows a rename with reordered properties but rejects losing the secondary tone', async () => {
+    const before = home('Button', { label: 'Book a demo', tone: 'ghost' })
+    const label = 'Talk to sales'
+    expect(await task('label').check(before, home('Button', { tone: 'ghost', label }), noLook)).toBeUndefined()
+    expect(await task('label').check(before, home('Button', { label }), noLook)).toBeTruthy()
+  })
+
+  it('allows a typo correction but rejects changing the title too', async () => {
+    const title = 'Fast sync'
+    const before = home('Card', { title, text: 'Everyone sees changes as they happpen.' })
+    const text = 'Everyone sees changes as they happen.'
+    expect(await task('typo').check(before, home('Card', { title, text }), noLook)).toBeUndefined()
+    expect(await task('typo').check(before, home('Card', { title: 'Other', text }), noLook)).toBeTruthy()
+  })
+
+  it('allows swapping the icon but rejects an extra part override', async () => {
+    const before = home('Icon', { name: 'bell' })
+    const mail = { name: 'mail' }
+    expect(await task('swap-icon').check(before, home('Icon', mail), noLook)).toBeUndefined()
+    expect(await task('swap-icon').check(before, home('Icon', mail, ['p1']), noLook)).toBeTruthy()
+  })
+})
