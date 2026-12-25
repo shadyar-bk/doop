@@ -84,7 +84,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/chrome
-      - run: bun run actors:check
+      - if: matrix.project == 'browser'
+        run: bun run actors:check
       - run: bun run test:actors -- --project '${{ matrix.project }}'
 
   # One status that stands for every shard, so a required check or a merge
