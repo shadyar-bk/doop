@@ -271,6 +271,13 @@ page: [INDEX.md](INDEX.md).
   render sizes its viewport through `frameViewport` / `designPx`. Tests: `frameFit.chrome.test.ts`, the
   fit cases in `residentPageTools.chrome.test.ts` (`tests/measureGate.ts` holds a measure so a test can
   change the frame mid-fit without a timer).
+- Frame inspection (`inspect_frame`, MCP and Doop Agent) returns up to 30 layout problems and the full
+  `problemCount`. After `off-frame`, `clipped` and `overlap`, `overflow` flags in-frame content that extends
+  past the content box of a non-clipping container with a background, border or shadow. For example, padding
+  can push a full-width field past its panel. `selector` identifies the child and `other` the container.
+  Text can also overflow its own box, in which case `other` is absent. The check skips deliberate offsets,
+  centred protrusions, clipping and scrolling boundaries. Tests: `inspectFrame.chrome.test.ts`,
+  `inspectFrameOverflow.chrome.test.ts`.
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
   One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
   exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`
