@@ -2,19 +2,17 @@ import { inspectFrameInstances, inspectInstances } from '../../agentPropertyEdit
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
-import { composedHtml } from '../../frameCompose.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { replacementVersion, runCanvasWrite } from '../../canvasWrites.ts'
 import { FIT_NEEDS_HTML, updateFrameMetaWithFit } from '../../frameFit.ts'
 import { imagesForFrames } from '../../assets.ts'
 import { COMPOSE_CHECK } from '../../guide.ts'
-import { compactFrameHtml, frameEditProblem, unbalancedProblem, instancesIn } from '../../componentActions.ts'
+import { frameForAgent, frameEditProblem, unbalancedProblem } from '../../componentActions.ts'
 import { frameSummary } from '../../canvasOverview.ts'
 import { createDocument, saveDocument } from '../../agentDocuments.ts'
 import { streamChunkNotes } from '../../frameReview.ts'
 import { loadedHtmlLength } from '../../frameHtml.ts'
 import { componentSystemPlan } from '../../reuseNotes.ts'
-import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import {
   text,
   textWithNudge,
@@ -127,13 +125,11 @@ export function registerFrameTools(server: McpServer, ctx: ToolContext): void {
         return withFeedbackNotice(text(read), f.canvasId, agent_name ? actorFrom(agent_name) : undefined)
       }
       const images = (await imagesForFrames([f.id])).get(f.id)
-      const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
+      const { html, instances } = frameForAgent(f, expand_components)
       return await withFeedbackNotice(
         text({
           ...frameSummary(f, images),
-          /* the full form is the document as rendered: the canvas's component stylesheets
-             and token values composed in (server/frameCompose.ts) */
-          html: expand_components ? composedHtml(f.canvasId, f.html) : compactFrameHtml(f),
+          html,
           ...(instances.length ? { instances } : {}),
         }),
         f.canvasId,
