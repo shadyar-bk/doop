@@ -567,9 +567,17 @@ export const useStore = create<State>((set, get) => ({
 
   setCanvas: (wire, loadedPageIds, deferred) =>
     set((s) => {
+      // On rejoin many frames arrive without HTML. Index the previous snapshot
+      // once, and only when a frame needs it.
+      let previous: Map<string, Frame> | undefined
       const canvas: ClientCanvas | null = wire && {
         ...wire,
-        frames: wire.frames.map((f) => withHtml(asSource(f, wire.components), s.canvas)),
+        frames: wire.frames.map((f) => {
+          if (f.html === undefined && s.canvas?.id === wire.id) {
+            previous ??= new Map(s.canvas.frames.map((held) => [held.id, held]))
+          }
+          return withHtml(asSource(f, wire.components), previous?.get(f.id))
+        }),
       }
       return {
         /* the stage paints frames in array order: back to front */
@@ -818,10 +826,8 @@ export const useStore = create<State>((set, get) => ({
   upsertFrame: (wire) =>
     set((s) => {
       if (!s.canvas || wire.canvasId !== s.canvas.id) return {}
-      const f = newestRendering(
-        withHtml(asSource(wire, s.canvas.components), s.canvas),
-        s.canvas.frames.find((x) => x.id === wire.id),
-      )
+      const held = s.canvas.frames.find((x) => x.id === wire.id)
+      const f = newestRendering(withHtml(asSource(wire, s.canvas.components), held), held)
       const frames = sortByStack(
         s.canvas.frames.some((x) => x.id === f.id)
           ? s.canvas.frames.map((x) => (x.id === f.id ? f : x))
@@ -1316,10 +1322,9 @@ function mergeRead(held: Frame, read: Frame): Frame {
   }
 }
 
-function withHtml(frame: Frame | WireFrame, canvas: ClientCanvas | null): Frame {
+function withHtml(frame: Frame | WireFrame, held?: Frame): Frame {
   if (typeof frame.html === 'string') return frame as Frame
-  const kept = canvas?.id === frame.canvasId ? canvas.frames.find((f) => f.id === frame.id)?.html : undefined
-  return { ...frame, html: kept ?? '' }
+  return { ...frame, html: held?.canvasId === frame.canvasId ? held.html : '' }
 }
 
 function withoutPage(pages: Record<string, true>, pageId: string): Record<string, true> {
