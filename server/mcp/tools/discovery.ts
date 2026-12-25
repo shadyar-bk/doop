@@ -13,7 +13,7 @@ import {
 import * as imageSearch from '../../imageSearch.ts'
 import { extensions } from '../../extensions.ts'
 import { text, err } from '../responses.ts'
-import { searches } from '../rateLimits.ts'
+import { takeToolSlot } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 /** What this server's integrations add to the main guide. */
@@ -63,7 +63,8 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     },
     async ({ query, count, canvas_id, agent_name }) => {
       if (!inspirationSearchEnabled()) return text({ ok: true, results: [], note: INSPIRATION_UNAVAILABLE_NOTE })
-      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
+      const refusal = takeToolSlot('search', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const results = await searchInspiration(query, count ?? 4)
         if (results.length === 0)
