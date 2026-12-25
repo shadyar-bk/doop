@@ -207,7 +207,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'inspect_frame',
     description:
-      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults. It also inspects a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).",
+      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, children overflowing their containers (`overflow`), and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults. It also inspects a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.inspect_frame),
   },
   {
