@@ -176,4 +176,20 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       }
     },
   )
+
+  server.registerTool(
+    'search_frames',
+    {
+      title: 'Search frame HTML',
+      description:
+        "Find a text or a regular expression in the HTML of a canvas's frames without reading each one: answers the frames that hold it, with each match and the text around it. Use it to check a whole canvas, such as for raw hex colors or pixel font sizes left where a token belongs. It searches each frame's own HTML as get_frame returns it; a component's markup and the token values are not in it.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        ...TOOL_SHAPES.search_frames,
+        agent_name: agentName.optional(),
+      },
+    },
+    ctx.sharedHandler('search_frames'),
+  )
 }
