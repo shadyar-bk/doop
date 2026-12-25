@@ -539,3 +539,33 @@ it('bounds concurrent workflow delivery requests', async () => {
   expect(peak).toBe(4)
   expect(sent).toHaveLength(8)
 })
+
+it('reads only the latest summary and pages run history in one owner-scoped read', async () => {
+  const a = await workflow()
+  expect(await runs(a.id)).toEqual([])
+  await db.insert(automationRuns).values(
+    Array.from({ length: 100 }, (_, i) => ({
+      id: `run-${i}`,
+      automationId: a.id,
+      startedAt: i + 1,
+      status: 'ok',
+      summary: `Result ${i}`,
+      state: { steps: [], sources: [], stepIndex: 0, summaries: [], links: [], briefs: ['x'.repeat(1024)] },
+    })),
+  )
+  sqlQueries.length = 0
+  const updated = await updateAutomation(owner.id, a.id, { name: 'Renamed' })
+  expect(updated).toMatchObject({ lastRun: { id: 'run-99', summary: 'Result 99' } })
+  const summary = sqlQueries.find((query) => query.includes('from "automation_runs"'))
+  sqlQueries.length = 0
+  const page = await runs(a.id)
+  expect(page).toHaveLength(20)
+  expect(page[0]?.id).toBe('run-99')
+  expect(sqlQueries).toHaveLength(1)
+  expect(sqlQueries[0]).not.toMatch(/"state"|"lease_until"|"steps"/)
+  expect(summary).toMatch(/distinct on|limit/i)
+  expect(summary).not.toMatch(/"state"|"lease_until"/)
+  expect((await listRuns(owner.id, a.id, page.at(-1)!.startedAt))?.[0]?.id).toBe('run-79')
+  expect(await listRuns(owner.id, a.id, 1)).toEqual([])
+  expect(await listRuns('another-owner', a.id)).toBeUndefined()
+})
