@@ -185,6 +185,14 @@ const TAGS =
 
 const instancesOf = (screen: FrameState, component: string) => screen.instances.filter((i) => i.component === component)
 
+/** Check the whole card so the requested words cannot hide a second edit in the same copy. */
+function cardTextEdit(before: FrameState, after: FrameState, card: Instance, from: string, to: string) {
+  const original = copyRoot(before, card.instance_id)
+  const edited = copyRoot(after, card.instance_id)
+  if (!original || !edited || textOf(edited) !== textOf(original).replace(from, to))
+    return `${before.name}: expected only "${from}" to change to "${to}" in card ${card.instance_id}`
+}
+
 /** A screen the run added. */
 const addedScreen = (before: CanvasState, after: CanvasState) =>
   after.frames.find((f) => !before.frames.some((old) => old.id === f.id))
@@ -216,8 +224,7 @@ export const TASKS: Task[] = [
       return first(
         singlePropEdit(frame(before, 'Home'), home, target, 'text'),
         () => {
-          const text = textOf(copyRoot(home, target.instance_id)!)
-          return text.includes('as they happen.') ? undefined : `the card reads "${text}"`
+          return cardTextEdit(frame(before, 'Home'), home, target, 'happpen', 'happen')
         },
         shellKept(before, after, 'Home'),
         restKept(before, after, { screens: ['Home'] }),
@@ -271,6 +278,11 @@ export const TASKS: Task[] = [
     check(before, after) {
       for (const name of ['Home', 'Pricing']) {
         const screen = frame(after, name)
+        const original = frame(before, name)
+        for (const card of instancesOf(original, 'Card')) {
+          const reason = cardTextEdit(original, screen, card, 'Learn more', 'Read more')
+          if (reason) return reason
+        }
         const buttons = elements(screen.composed)
           .filter((el) => attr(el, 'class') === 'btn')
           .map(textOf)
