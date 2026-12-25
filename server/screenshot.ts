@@ -278,7 +278,7 @@ async function loadFrameInto(
   page: Page,
   frame: Frame,
   fitting = false,
-  delayMs = DEFAULT_CAPTURE_DELAY_MS,
+  delayMs: number | 'inspect' = DEFAULT_CAPTURE_DELAY_MS,
 ): Promise<void> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   await guardPublicPageRequests(page, {
@@ -294,11 +294,13 @@ async function loadFrameInto(
      layout/computed-style inspection; full-page content remains in the DOM. */
   await page.setViewport(frameViewport(frame.width, fitting ? frame.height : Math.min(frame.height, 4000)))
   const html = frameDocument(frame)
+  let loaded = false
   try {
     await page.setContent(html, {
       waitUntil: 'load',
       timeout: 8000,
     })
+    loaded = true
   } catch (error) {
     if (fitting) throw error
     /* Slow external resources: inspect whatever has rendered. */
@@ -307,6 +309,24 @@ async function loadFrameInto(
      without this a capture intermittently shows the fallback fonts */
   const fonts = await settleFonts(page.mainFrame())
   if (fitting && fonts !== 'loaded') throw new Error('Fonts did not settle while fitting the frame.')
+  if (delayMs === 'inspect') {
+    /* Font settlement already forced layout. Only skip the grace period for static inspections.
+       Check the source too: a script can remove itself and leave a timer behind. */
+    if (
+      loaded &&
+      fonts === 'loaded' &&
+      !/<script|\bon[a-z]+\s*=/i.test(html) &&
+      (await page.evaluate(
+        () =>
+          !document.querySelector(
+            'iframe, object, embed, audio, video, [loading], meta[http-equiv], animate, animateMotion, animateTransform, set',
+          ) && document.getAnimations().length === 0,
+      ))
+    ) {
+      return
+    }
+    delayMs = DEFAULT_CAPTURE_DELAY_MS
+  }
   await new Promise((resolve) => setTimeout(resolve, delayMs))
 }
 
@@ -365,7 +385,7 @@ export function inspectFrame(frame: Frame, options: InspectOptions = {}): Promis
 const MAX_PROBLEMS = 30
 
 async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Promise<FrameInspection> {
-  await loadFrameInto(page, frame)
+  await loadFrameInto(page, frame, false, 'inspect')
   {
     const inspection = await page.evaluate(
       ({ asked, frameWidth, frameHeight, maxProblems }) => {
