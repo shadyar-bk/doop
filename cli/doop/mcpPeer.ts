@@ -102,7 +102,16 @@ function overStdio(command: string, what: string): { send: Send; close: () => vo
 function answerIn(body: string, id: number): Answer | undefined {
   const candidates = body.trimStart().startsWith('{')
     ? [body]
-    : body.split(/\r?\n/).flatMap((line) => (line.startsWith('data:') ? [line.slice(5)] : []))
+    : body
+        .replace(/\r\n?/g, '\n')
+        .split('\n\n')
+        .map((event) =>
+          event
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).replace(/^ /, ''))
+            .join('\n'),
+        )
   for (const candidate of candidates) {
     try {
       const answer = JSON.parse(candidate) as Answer
