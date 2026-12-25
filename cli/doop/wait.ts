@@ -120,12 +120,13 @@ export async function wait(context: Context): Promise<Outcome> {
       failures += 1
       if (failures >= MAX_FAILED_POLLS) throw error
     }
-    if (Date.now() + interval > deadline)
+    const remaining = deadline - Date.now()
+    if (remaining <= 0)
       return {
         text: `nothing from people on the canvas within ${context.flags.timeout ?? '30m'}; run \`doop wait\` again to keep waiting`,
         data: { feedback: [], comments: [], timedOut: true },
         exitCode: EXIT.timeout,
       }
-    await sleep(interval)
+    await sleep(Math.min(interval, remaining))
   }
 }
