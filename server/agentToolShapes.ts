@@ -1,3 +1,4 @@
+import { DEFAULT_MATCHES_PER_FRAME, MAX_MATCHES_PER_FRAME, MAX_SEARCH_CHARS } from './frameSearch.ts'
 import { z } from 'zod'
 import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS, MAX_INSPECTED_FRAMES } from './renderLimits.ts'
 import { keyed } from '../shared/schemaFields.ts'
@@ -342,6 +343,25 @@ export const TOOL_SHAPES = {
       ),
     page_id: pageId("With canvas_id: only this page's frames"),
     after: z.string().optional().describe('With canvas_id: start after this frame, the next_after of the call before'),
+  },
+  search_frames: {
+    query: z.string().min(1).max(MAX_SEARCH_CHARS).optional().describe('Text to find, case ignored'),
+    pattern: z
+      .string()
+      .min(1)
+      .max(MAX_SEARCH_CHARS)
+      .optional()
+      .describe(
+        'A JavaScript regular expression to find instead of query, case ignored: "#[0-9a-f]{3,8}\\b" for hex colors, "font-size:\\s*\\d+px" for pixel font sizes',
+      ),
+    page_id: pageId("Only this page's frames"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_MATCHES_PER_FRAME)
+      .optional()
+      .describe(`Matches shown per frame, default ${DEFAULT_MATCHES_PER_FRAME}; count is the full number`),
   },
   edit_frame_html: {
     frame_id: z.string(),
