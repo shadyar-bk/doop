@@ -246,7 +246,7 @@ export function CanvasPage({
     }
   }, [panelWidths])
   /* Agents is open on arrival in a wide window for anyone signed in: an editor
-     gets the whole panel, a viewer or commenter its Comments tab alone
+     gets the whole panel, a viewer or commenter its Comments and Review tabs
      (ActivityPanel). A guest has no panel at all. Layers starts as last chosen,
      or closed in a narrow window, and again each time the layout changes. */
   const agentsOpen = useStore((s) => s.agentsOpen) && !guest
