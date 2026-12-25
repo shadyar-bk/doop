@@ -153,6 +153,7 @@ const SHARED_PARAMETERS = {
   get_page_insights: residentParameters(TOOL_SHAPES.get_page_insights),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
   list_frame_versions: residentParameters(TOOL_SHAPES.list_frame_versions),
+  search_frames: residentParameters(TOOL_SHAPES.search_frames),
   restore_frame_version: residentParameters(TOOL_SHAPES.restore_frame_version),
 } satisfies Record<SharedToolName, z.ZodObject>
 
@@ -224,6 +225,12 @@ const TOOLS: Anthropic.Tool[] = [
       },
       required: ['frame_id'],
     },
+  },
+  {
+    name: 'search_frames',
+    description:
+      "Find a text or a regular expression in the HTML of this canvas's frames without reading each one. Returns the frames that hold it, with each match and the text around it: use it to find where a raw color, a pixel size or a piece of copy is left. It searches each frame's own HTML as get_frame_html reads it; a component's markup and the token values are not in it.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_frames),
   },
   {
     name: 'edit_frame_html',
