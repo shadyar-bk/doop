@@ -68,7 +68,7 @@ const { blankComponent, prepareFrameHtml } = await import('../server/components.
 const { frameMapOf, keepFrameMap } = await import('../server/frameMaps.ts')
 const { restingMap } = await import('../shared/frameLift.ts')
 const { restingHtml } = await import('../shared/frameRest.ts')
-const { ComponentError, compactFrameHtml, createComponentFromHtml, instancesIn, updateComponent } =
+const { ComponentError, compactFrameHtml, createComponentFromHtml, frameForAgent, instancesIn, updateComponent } =
   await import('../server/componentActions.ts')
 const { openTransaction, transaction } = await import('../server/journal.ts')
 const { setActorCanvas } = await import('../server/actorCanvasRegistry.ts')
@@ -335,6 +335,17 @@ describe('a browser save of a large frame of components', () => {
     await save(frame, frame.html.replace('before', 'after'))
     expect(run).toHaveBeenCalledOnce()
     expect(frame.html).toContain('<p>after</p>')
+  })
+
+  it('reads the compact HTML and instances together once for get_frame', async () => {
+    const frame = screen()
+    const whole = { ...frame }
+    const expected = { html: compactFrameHtml(whole), instances: instancesIn(whole) }
+    const read = vi.spyOn(await import('../server/framePatch.ts'), 'readAgentFrame')
+    expect(frameForAgent(frame)).toEqual(expected)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(frameForAgent(whole)).toEqual(expected)
+    expect(frameForAgent(frame, true)).toEqual(frameForAgent(whole, true))
   })
 
   it('reads to an agent as the whole frame does, and takes its edits from what it read', async () => {
