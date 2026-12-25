@@ -46,6 +46,7 @@ export function componentStoreFor(canvasId: string, actor: Actor, ids?: CommandI
     missingComponent: pipeline.missingComponent,
     noteWork: pipeline.noteWork,
     frame: own,
+    tokens: () => store.getCanvas(canvasId)?.tokens ?? [],
     readHtml: (frameId) => own(frameId)?.html,
     frameIds: () => (store.getCanvas(canvasId)?.frames ?? []).map((frame) => frame.id),
     usage: (componentId) => {

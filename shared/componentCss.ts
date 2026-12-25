@@ -603,7 +603,10 @@ function cssVarsIn(text: string): string[] {
 /* blocks the server writes into every frame after the components pass: not a design's own rules,
    and reading them back would freeze a token's value into a component and bump it on the next save */
 /* a component's source block is that component's own CSS (`componentSourceCss`), not the page's */
+/* the reset of a main's own frame stands in for the one a frame using the component brings: read
+   as the page's, it would become the component's and follow it into every frame */
 const MANAGED_STYLE_ATTRS = new Set<string>([
+  DOOP_ATTR.mainReset,
   DOOP_ATTR.componentCss,
   DOOP_ATTR.detachedCss,
   DOOP_ATTR.tokens,
