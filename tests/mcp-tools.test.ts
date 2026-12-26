@@ -668,3 +668,25 @@ it('update_frame normalizes and clears rotation while retaining page validation'
     await close()
   }
 })
+
+it('keeps the published frame schemas on single-call servers', async () => {
+  async function tools(call?: string) {
+    const client = new Client({ name: 'Schema check', version: '1' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Owner', 'owner', 'ChatGPT', call).connect(b)
+    try {
+      await client.connect(a)
+      return (await client.listTools()).tools
+    } finally {
+      await client.close()
+    }
+  }
+
+  const all = await tools()
+  for (const name of ['get_frame', 'edit_frame_html', 'append_frame_html', 'inspect_frame', 'get_frame_screenshot']) {
+    const single = await tools(name)
+    expect(single.length).toBeLessThan(all.length)
+    expect(single.find((tool) => tool.name === name)).toEqual(all.find((tool) => tool.name === name))
+  }
+  expect(await tools('unknown_tool')).toEqual(all)
+})

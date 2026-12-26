@@ -6,6 +6,7 @@ import { wrapMcpServer } from '@glassray/signals/mcp'
 import { signalsEnabled } from './glassray.ts'
 import type { Request, Response } from 'express'
 import { store } from './store.ts'
+import { hasStaticMcpTools } from './extensions.ts'
 import { registerFramePreview } from './chatgptApp.ts'
 import { loadToolTargets } from './toolLoads.ts'
 import { createToolContext } from './mcp/context.ts'
@@ -44,7 +45,7 @@ export function handleMcpRequest(req: Request, res: Response) {
  *  (handleMcpRequest builds one server per stateless request, so it is the
  *  name remembered from initialize, else the OAuth application's): feedback
  *  records it and agent presence reads its brand from it. */
-export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string): McpServer {
+export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string, call?: string): McpServer {
   const ctx = createToolContext(owner, ownerId, clientName)
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
   loadToolTargets(server)
@@ -78,6 +79,21 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
         }
       },
     })
+  }
+  // Reuse the normal registrations, including their access checks, argument schemas and write boundaries.
+  if (call && hasStaticMcpTools() && !signalsEnabled()) {
+    if (call === 'get_frame' || call === 'create_frame' || call === 'set_frame_html') {
+      registerFrameTools(server, ctx)
+      return server
+    }
+    if (call === 'edit_frame_html' || call === 'append_frame_html' || call === 'update_frame') {
+      registerFrameEditTools(server, ctx)
+      return server
+    }
+    if (call === 'get_frame_screenshot' || call === 'inspect_frame') {
+      registerInspectionTools(server, ctx)
+      return server
+    }
   }
   registerFramePreview(server)
 
