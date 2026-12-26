@@ -327,6 +327,8 @@ export async function deleteCanvasRowOnlyFor(
     const [row] = deleted
     if (!row) return undefined
     await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
+    // The caller may never get to schedule the in-memory cleanup after this commit.
+    await deleteFrameRows(tx, canvasId)
     await backendNamed(row.frameStore).noteDeletion(tx, canvasId)
     return { onActor: row.frameStore === 'actor' }
   })
@@ -735,6 +737,12 @@ export function dropFrameSaves(frames: readonly Pick<Frame, 'id'>[]) {
   for (const { id } of frames) frameQueue.cancel(id)
 }
 
+async function deleteFrameRows(writer: Pick<Db, 'delete' | 'select'>, canvasId: string) {
+  const frames = writer.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId))
+  await writer.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, frames))
+  await writer.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+}
+
 /** `onActor`: what `deleteCanvasRowOnlyFor` answered, for a canvas this process never read. */
 export function deleteCanvas(canvasId: string, onActor?: boolean) {
   const backend = onActor === undefined ? backendOf(canvasId) : backendNamed(onActor ? 'actor' : null)
@@ -755,15 +763,7 @@ export function deleteCanvas(canvasId: string, onActor?: boolean) {
   /* refs must go before the frames rows the subquery reads */
   purge(t.frames, async () => {
     await saved
-    await db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-    await db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+    await db.transaction((tx) => deleteFrameRows(tx, canvasId))
   })
   purge(t.propertyEdits, () => db.delete(t.propertyEdits).where(eq(t.propertyEdits.canvasId, canvasId)))
   purge(t.tasks, () => db.delete(t.tasks).where(eq(t.tasks.canvasId, canvasId)))
