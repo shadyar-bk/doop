@@ -19,6 +19,35 @@ function harness(
 }
 
 describe('local Claude run ownership', () => {
+  it('never offers an already stopped request and accepts the next live run', async () => {
+    const runs = new LocalAgentRuns()
+    const stopped = runs.start('alice', { model: 'default' }, { ...harness(), signal: AbortSignal.abort() })
+    expect(runs.poll('alice', 'desktop')).toBeNull()
+    expect(await stopped).toEqual({ success: false, text: 'Task stopped.', fromDoop: true })
+
+    const live = runs.start('alice', { model: 'default' }, harness())
+    const job = runs.poll('alice', 'desktop')!
+    await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'Done' })
+    expect(await live).toEqual({ success: true, text: 'Done' })
+  })
+
+  it.each(['finish', 'abort', 'cancel'])('removes the abort listener on %s', async (ending) => {
+    const runs = new LocalAgentRuns()
+    const controller = new AbortController()
+    const { signal } = controller
+    const add = vi.spyOn(signal, 'addEventListener')
+    const remove = vi.spyOn(signal, 'removeEventListener')
+    const result = runs.start('alice', { model: 'default' }, { ...harness(), signal })
+    const job = runs.poll('alice', 'desktop')!
+    if (ending === 'finish') await runs.finish(job.id, 'alice', 'desktop', { success: true, text: 'Done' })
+    else if (ending === 'abort') controller.abort()
+    else await runs.cancel('alice')
+    expect((await result).success).toBe(ending === 'finish')
+    expect(add).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0]![1])
+  })
+
   it('accepts exactly one million UTF-8 bytes and refuses an oversized job before dispatch', async () => {
     const runs = new LocalAgentRuns()
     const request = { ...harness(), prompt: 'é'.repeat(499_999), system: 'ok' }

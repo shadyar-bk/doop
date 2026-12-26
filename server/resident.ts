@@ -769,7 +769,6 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
                 .map((b) => b.text)
                 .join(' ')
             : CAPPED_SUMMARY)
-        console.log(`[resident] summary canvas=${canvasId} ${summary.replace(/\s+/g, ' ').trim().slice(0, 500)}`)
         actions.agentSummary(canvasId, actor, summary)
         /* the agent's answer in the Agents tab's chat, beside the prompt */
         await actions.recordWorkReply(

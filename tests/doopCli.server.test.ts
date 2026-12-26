@@ -737,9 +737,11 @@ describe('the doop CLI', () => {
   })
 
   it('takes key=value as text, and names the files of same-named frames apart', async () => {
-    expect((await doop(['call', 'set_status', 'status=42'])).stdout).toContain('"status": "42"')
+    const numericText = await doop(['call', 'set_status', 'status=42'])
+    expect((JSON.parse(numericText.stdout) as { status: string }).status).toBe('42')
     /* text that starts with a mention is text, not a file to read */
-    expect((await doop(['call', 'set_status', 'status=@Ana done'])).stdout).toContain('"status": "@Ana done"')
+    const mention = await doop(['call', 'set_status', 'status=@Ana done'])
+    expect((JSON.parse(mention.stdout) as { status: string }).status).toBe('@Ana done')
     expect((await doop(['call', 'set_status', 'status:=42'])).code).toBe(1)
     expect((await doop(['call', 'set_status', 'status:=forty'])).code).toBe(2)
 

@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { createGeminiCloudWorker, runGeminiCli, geminiWorkerSettings } from '../server/geminiCloudWorker.ts'
-import { geminiCloudWorkerFor } from '../server/geminiCloudRuns.ts'
+import express from 'express'
+import { geminiCloudRuns, geminiCloudWorkerFor } from '../server/geminiCloudRuns.ts'
 import { httpOrigin, type GeminiCloudJob } from '../shared/geminiCloud.ts'
 
 const job: GeminiCloudJob = {
@@ -49,6 +50,35 @@ async function listen(app: ReturnType<typeof createGeminiCloudWorker>['app']) {
 }
 
 describe('Gemini cloud worker', () => {
+  it('checks encoded job bytes before dispatch and explains a worker size refusal', async () => {
+    const app = express()
+    const received = vi.fn()
+    app.post('/runs', (req, res) => {
+      req.resume()
+      received()
+      if (received.mock.calls.length === 1) res.json({ success: true, text: 'Done' })
+      else res.sendStatus(413)
+    })
+    const worker = { url: await listen(app), token: secret }
+    const start = (prompt: string, system: string) =>
+      geminiCloudRuns.start('ada', worker, {
+        canvasId: 'canvas',
+        prompt,
+        system,
+        maxTurns: 4,
+        tools: [],
+        execute: vi.fn(),
+      })
+    expect(await start(job.prompt, job.system)).toEqual({ success: true, text: 'Done' })
+    const tooLarge = { success: false, fromDoop: true, text: expect.stringMatching(/too large.*shorten/i) }
+    const wide = '界'.repeat(400_000)
+    expect(await start(wide, wide)).toEqual(tooLarge)
+    expect(await start('\u0001'.repeat(400_000), job.system)).toEqual(tooLarge)
+    expect(received).toHaveBeenCalledTimes(1)
+    expect(await start(job.prompt, job.system)).toEqual(tooLarge)
+    expect(received).toHaveBeenCalledTimes(2)
+  })
+
   it('authenticates before accepting jobs, validates input, and permits only one active run', async () => {
     let finish!: (result: { success: boolean; text: string }) => void
     const started = deferred()

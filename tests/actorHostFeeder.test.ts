@@ -852,6 +852,60 @@ describe('the feeder, as reviewed', () => {
   })
   const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {})
 
+  function changedContent() {
+    setActorCanvas(canvasId, false)
+    const defs = ['One', 'Two', 'Same'].map(
+      (name) => createComponentFromHtml(canvasId, { name, html: `<span>${name}</span>` }, ada).component,
+    )
+    setActorCanvas(canvasId, true)
+    const changed = defs.slice(0, 2).map((def) => ({ ...def, rev: def.rev + 1 }))
+    const revisions = changed.map((def) => ({ componentId: def.id, rev: def.rev - 1, length: 2_100_000 }))
+    played.index.mockResolvedValue(index(11))
+    played.content.mockResolvedValue({
+      components: [...changed, defs[2]!].map(({ id, rev, updatedAt }) => ({ id, rev, updatedAt, length: 2_100_000 })),
+      revisions,
+      tokens: [],
+      settings: {},
+    })
+    played.componentsOf.mockImplementation(async (ids: string[]) =>
+      changed
+        .filter((def) => ids.includes(def.id))
+        .map((def) => ({ id: def.id, rev: def.rev, updatedAt: def.updatedAt, def })),
+    )
+    played.revisionsOf.mockImplementation(async (keys: { componentId: string; rev: number }[]) =>
+      keys.map((key) => ({ ...key, snapshot: { rev: key.rev, template: '' } })),
+    )
+    return changed
+  }
+
+  it('sizes recovery reads by length and skips unchanged definitions', async () => {
+    const changed = changedContent()
+    await host.recover(canvasId)
+    expect(played.componentsOf.mock.calls).toEqual(changed.map(({ id }) => [[id]]))
+    expect(played.revisionsOf.mock.calls).toEqual(changed.map(({ id, rev }) => [[{ componentId: id, rev: rev - 1 }]]))
+    for (const { id, rev } of changed)
+      expect(store.getComponents(canvasId).find((def) => def.id === id)).toMatchObject({
+        rev,
+        history: [{ rev: rev - 1 }],
+      })
+  })
+
+  it.each(['componentsOf', 'revisionsOf'] as const)(
+    'rejects incomplete %s recovery without advancing memory',
+    async (read) => {
+      quiet()
+      const changed = changedContent()
+      const answer = played[read].getMockImplementation()!
+      played[read].mockResolvedValue([])
+      await expect(host.recover(canvasId)).rejects.toBeInstanceOf(host.ActorBehindError)
+      expect(writers.appliedRevision(canvasId)).toBe(10)
+      for (const { id, rev } of changed)
+        expect(store.getComponents(canvasId).find((def) => def.id === id)?.rev).toBe(rev - 1)
+      played[read].mockImplementation(answer)
+      await host.recover(canvasId)
+    },
+  )
+
   it('backs off when a re-read fails, rejects the waiting callers after the last attempt, and recovers later', async () => {
     quiet()
     const [one] = frameIds

@@ -28,6 +28,7 @@ interface Run {
   request: LocalHarnessRequest
   lastSeen: number
   startedAt: number
+  onAbort: () => void
   closing: boolean
   tail: Promise<unknown>
   resolve: (result: LocalAgentResult) => void
@@ -97,6 +98,7 @@ export class LocalAgentRuns {
     { agent, model, effort }: LocalRunSpec,
     request: LocalHarnessRequest,
   ): Promise<LocalAgentResult> {
+    if (request.signal?.aborted) return Promise.resolve({ success: false, text: 'Task stopped.', fromDoop: true })
     // Match the desktop runners' UTF-8 byte limit before sending the job to the device.
     if (Buffer.byteLength(request.prompt) + Buffer.byteLength(request.system) > 1_000_000)
       return Promise.resolve({
@@ -112,6 +114,7 @@ export class LocalAgentRuns {
         resolve,
         lastSeen: Date.now(),
         startedAt: Date.now(),
+        onAbort: () => void this.close(run, { success: false, text: 'Task stopped.', fromDoop: true }),
         closing: false,
         tail: Promise.resolve(),
         job: {
@@ -126,13 +129,7 @@ export class LocalAgentRuns {
         },
       }
       this.runs.set(id, run)
-      request.signal?.addEventListener(
-        'abort',
-        () => void this.close(run, { success: false, text: 'Task stopped.', fromDoop: true }),
-        {
-          once: true,
-        },
-      )
+      request.signal?.addEventListener('abort', run.onAbort, { once: true })
     })
   }
 
@@ -176,6 +173,7 @@ export class LocalAgentRuns {
   private async close(run: Run, result: LocalAgentResult) {
     if (run.closing) return
     run.closing = true
+    run.request.signal?.removeEventListener('abort', run.onAbort)
     await run.tail
     this.runs.delete(run.job.id)
     run.resolve(result)

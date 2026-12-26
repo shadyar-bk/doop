@@ -400,6 +400,7 @@
     let selected
     let restoreScroll
     const cleanup = () => {
+      if (window.__doopCaptureCleanup === cleanup) delete window.__doopCaptureCleanup
       restoreScroll?.()
       host.remove()
       document.removeEventListener('pointermove', move, true)
