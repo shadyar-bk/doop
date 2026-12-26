@@ -23,13 +23,29 @@ export type InlineChunk = Extract<Taken, { inline: unknown }>['inline']
 export function appendWithWorker(
   frame: Frame,
   command: AppendFrameHtmlCommand,
-  { here, refused }: { here: () => AppendFrameHtmlResult; refused: (inline: InlineChunk) => AppendFrameHtmlResult },
+  {
+    here,
+    refused,
+    checkCurrent,
+  }: {
+    here: () => AppendFrameHtmlResult
+    refused: (inline: InlineChunk) => AppendFrameHtmlResult
+    checkCurrent: () => void
+  },
 ): AppendFrameHtmlResult | Promise<AppendFrameHtmlResult> {
-  const { chunk, actor, start, done } = command
+  const { chunk, actor, start, done, checkEdit } = command
   const canvas = store.getCanvas(frame.canvasId)
-  if (!canvas || !isLarge(canvas, frame, [chunk])) return here()
+  if (!canvas || !isLarge(canvas, frame, [chunk])) {
+    if (!checkEdit) return here()
+    return checkEdit().then(() => {
+      checkCurrent()
+      return here()
+    })
+  }
   const step: StreamStep = { kind: 'chunk', actor, chunk, start, done, refuseUnclosed: actor.kind === 'agent' }
   return onWorker<AppendFrameHtmlResult>(frame, step, {
+    beforeCommit: checkEdit,
+    checkCurrent,
     filed: (written) => ({ ok: true, frame: written }),
     refused,
     gone: () => ({ ok: false, missing: true }),
@@ -49,17 +65,24 @@ export function settleWithWorker(command: SettleStreamCommand, here: () => boole
 }
 
 interface Answers<Result> {
+  beforeCommit?: () => Promise<void>
+  checkCurrent?: () => void
   filed: (frame: Frame) => Result
   refused: (inline: InlineChunk) => Result
   gone: () => Result
 }
 
-function onWorker<Result>(frame: Frame, step: StreamStep, { filed, refused, gone }: Answers<Result>): Promise<Result> {
+function onWorker<Result>(
+  frame: Frame,
+  step: StreamStep,
+  { filed, refused, gone, beforeCommit, checkCurrent }: Answers<Result>,
+): Promise<Result> {
   const { id: frameId, canvasId } = frame
   return changeFrames<'streamFrame', Result>({
     canvasId,
     frameId,
     job: 'streamFrame',
+    beforeCommit,
     lane: 'agent',
     input: ({ defs, supplies }) => {
       const document = frameSnapshots()(frame)
@@ -69,6 +92,7 @@ function onWorker<Result>(frame: Frame, step: StreamStep, { filed, refused, gone
     commit({ taken }) {
       if (!taken) throw new Error('A step of a stream was committed before it was complete')
       if (!taken.ok) return refused(taken.inline)
+      checkCurrent?.()
       const written = commitStreamStep(frameId, step, taken)
       return written ? filed(written) : gone()
     },

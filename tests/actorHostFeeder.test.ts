@@ -546,6 +546,73 @@ describe('the feeder of an actor canvas', () => {
     })
   })
 
+  it('recovers a saved chunk when its reply is lost and editing is revoked before retry', async () => {
+    const [one, two] = frameIds
+    const saved = actorFrame(one!, '<main>Saved</main>')
+    played.run.mockRejectedValueOnce(new Error('fetch failed: ECONNRESET'))
+    played.index.mockResolvedValue({
+      type: 'frames-index',
+      revision: 11,
+      frames: [
+        { id: one!, updatedAt: saved.updatedAt, htmlLength: saved.html.length },
+        { id: two!, updatedAt: store.getFrame(two!)!.updatedAt, htmlLength: 1 },
+      ],
+    })
+    played.renderedFrames.mockResolvedValue(rendered([saved]))
+    const checkEdit = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error('editing revoked'))
+    await expect(
+      runOperation('chunk', canvasId, () =>
+        runCanvasWrite(canvasId, {
+          type: 'append-frame-html',
+          frameId: one!,
+          chunk: saved.html,
+          actor: ada,
+          start: true,
+          checkEdit,
+        }),
+      ),
+    ).rejects.toThrow('editing revoked')
+    expect(checkEdit).toHaveBeenCalledTimes(2)
+    expect(played.run).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(writers.appliedRevision(canvasId)).toBe(11))
+    expect(store.getFrame(one!)).toMatchObject({ html: saved.html, updatedAt: saved.updatedAt })
+  })
+
+  it('does not start another attempt while a queued edit check is pending', async () => {
+    const [one] = frameIds
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => (release = resolve))
+    const checkEdit = vi.fn(async () => {
+      await wait
+      throw new Error('editing revoked')
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const running = runOperation('chunk', canvasId, () =>
+        runCanvasWrite(canvasId, {
+          type: 'append-frame-html',
+          frameId: one!,
+          chunk: '<main>',
+          actor: ada,
+          start: true,
+          checkEdit,
+        }),
+      )
+      const refused = expect(running).rejects.toThrow('editing revoked')
+      await vi.advanceTimersByTimeAsync(30_001)
+      release()
+      await refused
+      expect(checkEdit).toHaveBeenCalledTimes(1)
+      expect(played.run).not.toHaveBeenCalled()
+    } finally {
+      release()
+      vi.useRealTimers()
+    }
+  })
+
   it('never retries what the actor threw itself', async () => {
     const [one] = frameIds
     const unrenderable = Object.assign(new Error('the frame cannot be rendered whole'), {

@@ -261,6 +261,8 @@ export type AppendFrameHtmlCommand = {
   frameId: string
   chunk: string
   actor: Actor
+  /** Server-side only. Recheck the submitting account after waiting for the frame. */
+  checkEdit?: () => Promise<void>
   start?: boolean
   done?: boolean
   inline?: Surface
@@ -724,7 +726,7 @@ const local = {
     )
   },
   'write-frame': (canvasId, command) => saveLocally(canvasId, command),
-  'append-frame-html': (_canvasId, command) => appendLocally(command),
+  'append-frame-html': (canvasId, command) => appendLocally(canvasId, command),
   'settle-stream': (_canvasId, command) =>
     settleWithWorker(command, () => actions.settleStream(command.frameId, command.lastActivity)),
   'close-stream': (_canvasId, command) => actions.closeStream(command.frameId, command.lastActivity),
@@ -1122,10 +1124,17 @@ function heldOf(frame: Frame, surface: Surface): Existing {
 }
 
 /** A stream's chunk: the inline-data check the MCP tool made, then the append. */
-function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult | Promise<AppendFrameHtmlResult> {
+function appendLocally(
+  canvasId: string,
+  command: AppendFrameHtmlCommand,
+): AppendFrameHtmlResult | Promise<AppendFrameHtmlResult> {
   const frame = store.getFrame(command.frameId)
   if (!frame) return { ok: false, missing: true }
   return appendWithWorker(frame, command, {
+    checkCurrent: () => {
+      checkCommand(canvasId, command)
+      requireFeeder(canvasId, 'an append that waited for access')
+    },
     here: () => appendInline(command),
     refused: (found) => chunkRefusal(found, command.inline),
   })
