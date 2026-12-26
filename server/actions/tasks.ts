@@ -1,3 +1,4 @@
+import { ownsCard } from './cards.ts'
 import { nanoid } from 'nanoid'
 import { isAgentsTask } from '../../shared/agentIdentity.ts'
 import { isJobWorker } from '../../shared/agents.ts'
@@ -166,7 +167,7 @@ const MAX_REPLY_CHARS = 4000
  *  A later stage of a pipeline card replaces its earlier stage's answer. */
 function recordWorkReplyNow(
   canvasId: string,
-  work: { cardIds: string[]; feedbackIds: string[] },
+  work: { cardIds: string[]; feedbackIds: string[]; claim?: symbol },
   text: string,
   ranOn: string,
 ) {
@@ -174,7 +175,7 @@ function recordWorkReplyNow(
   if (!clean) return
   const reply = clean.length > MAX_REPLY_CHARS ? `${clean.slice(0, MAX_REPLY_CHARS - 1)}…` : clean
   for (const task of tasksNow(canvasId)) {
-    if (!work.cardIds.includes(task.id)) continue
+    if (task.failedAt || !work.cardIds.includes(task.id) || (work.claim && !ownsCard(task, work.claim))) continue
     Object.assign(edit(task), { reply, ranOn })
     stored.saveTask(canvasId, task)
     broadcast(canvasId, { type: 'task', task })

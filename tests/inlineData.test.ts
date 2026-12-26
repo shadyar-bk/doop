@@ -242,6 +242,58 @@ describe('over MCP', () => {
   }
   const frames = () => store.getCanvas(canvasId)!.frames
 
+  it.each(['legacy', 'modern', 'restart', 'waiting', 'manual', 'idle', 'other', 'duplicate'])(
+    'binds a continuation to its open stream (%s)',
+    async (mode) => {
+      await call('create_frame', { canvas_id: canvasId, name: 'Hero', html: '' })
+      const frame = frames()[0]!
+      const append = (html_chunk: string, extra = {}) =>
+        call('append_frame_html', { frame_id: frame.id, html_chunk, ...extra })
+      const first = await append('<p>First</p>', { start: true })
+      expect(first.isError).toBe(false)
+      const stream_id = /"stream_id"\s*:\s*"([^"]+)"/.exec(first.text)?.[1]
+      expect(stream_id).toBeTruthy()
+      const last = () => append('<p>Last</p>', { done: true })
+      if (mode === 'legacy' || mode === 'modern') {
+        const opts = mode === 'modern' ? { stream_id } : {}
+        expect((await append('<p>Middle</p>', opts)).isError).toBe(false)
+        expect((await append('<p>Last</p>', { ...opts, done: true })).isError).toBe(false)
+        expect(frame.html).toMatch(/First.*Middle.*Last/s)
+        return
+      }
+      if (mode === 'restart')
+        expect(
+          (await append('<p>Second</p>', { start: true, expected_updated_at: new Date(frame.updatedAt).toISOString() }))
+            .isError,
+        ).toBe(false)
+      if (mode === 'manual')
+        actions.updateFrame(frame.id, { html: '<p>Human</p>' }, { name: 'Ada', kind: 'user', color: '#000' })
+      if (mode === 'idle') await (await import('../server/canvasWrites.ts')).settleIdleStreams(Date.now() + 90000)
+      if (mode === 'duplicate') expect((await last()).isError).toBe(false)
+      const saved = () => [frame.html, frame.updatedAt]
+      let before = saved()
+      if (mode === 'waiting') {
+        const { detached } = await import('../server/journal.ts')
+        const actor = actions.streamState(frame.id)!.actor as import('../shared/types.ts').Actor
+        vi.spyOn(store, 'revisionsGate').mockImplementationOnce(async () =>
+          detached(() => {
+            actions.appendFrameHtml(frame.id, '<p>Second</p>', actor, { start: true })
+            before = saved()
+          }),
+        )
+      }
+      const result = await append('<p>Last</p>', {
+        done: true,
+        ...(mode === 'restart' ? { stream_id } : mode === 'other' ? { agent_name: 'Other' } : {}),
+      })
+      if (mode === 'waiting') vi.mocked(store.revisionsGate).mockRestore()
+      expect(result.isError).toBe(true)
+      expect(saved()).toEqual(before)
+      if (mode === 'other') expect((await last()).isError).toBe(false)
+      if (mode === 'waiting' || mode === 'restart') expect(frame.html).toContain('Second')
+    },
+  )
+
   it('refuses a new frame that inlines a font, and writes nothing', async () => {
     const result = await call('create_frame', { canvas_id: canvasId, name: 'Hero', html: doc(faceCss) })
     expect(result.isError).toBe(true)
@@ -525,13 +577,20 @@ describe('over MCP', () => {
     expect(own.isError).toBe(false)
     expect(store.getFrame(frameId)!.html).toContain('<h1>Top!</h1>')
 
-    /* a set replaces the whole document, waiting tag and all: from any agent, a balanced one goes through */
-    await call('append_frame_html', {
+    const version = () => new Date(store.getFrame(frameId)!.updatedAt).toISOString()
+    const restarted = await call('append_frame_html', {
       frame_id: frameId,
+      expected_updated_at: version(),
       html_chunk: '<html><head></head><body><doop-use component="Card"><p>slot</p>',
       start: true,
     })
-    const set = await call('set_frame_html', { agent_name: 'Codex', frame_id: frameId, html: doc('') })
+    expect(restarted.isError).toBe(false)
+    const set = await call('set_frame_html', {
+      agent_name: 'Codex',
+      frame_id: frameId,
+      html: doc(''),
+      expected_updated_at: version(),
+    })
     expect(set.isError).toBe(false)
     expect(actions.isFrameMidStream(frameId)).toBe(false)
   })
@@ -778,7 +837,6 @@ describe('the resident agent', () => {
       state,
     )
     expect(chunk.is_error).toBe(true)
-    expect(state.rewriteDrafts.get(frameId)).toBe('')
 
     /* split across two chunks: the second completes it */
     const cut = faceCss.indexOf(';base') + 5

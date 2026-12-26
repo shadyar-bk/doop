@@ -4,6 +4,31 @@ import { CliError } from '../cli/doop/errors.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('joins data lines within each event before matching the request', async () => {
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { id, method } = JSON.parse(String(init.body))
+    if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (method === 'initialize') return Response.json({ id, result: { protocolVersion: '2025-06-18' } })
+    const body = [
+      'data: {"id":999}',
+      '',
+      'event: message',
+      'data: {"id":' + id + ',',
+      ': keepalive',
+      'data:"result":{"tools":[{"name":"read"}]}}',
+      '',
+      '',
+    ].join('\r\n')
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const peer = await connectPeer('https://paper.invalid', 'Paper')
+  try {
+    expect(await peer.tools()).toEqual(['read'])
+  } finally {
+    peer.close()
+  }
+})
+
 function fixture(selections: Record<string, unknown>) {
   const calls: unknown[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -73,4 +98,30 @@ it.each([
   await expect(peer).rejects.toBeInstanceOf(CliError)
   await expect(peer).rejects.toThrow(message)
   expect(calls).toHaveLength(1)
+})
+
+it.each(['paged', 'repeated'])('reads a %s tool list', async (mode) => {
+  let pages = 0
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init.body))
+    if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (method === 'initialize') return Response.json({ id, result: { protocolVersion: '2025-06-18' } })
+    pages++
+    expect(pages).toBeLessThanOrEqual(2)
+    expect(params).toEqual(pages === 1 ? {} : { cursor: 'next' })
+    return Response.json({
+      id,
+      result: {
+        tools: [{ name: pages === 1 ? 'read' : 'write' }],
+        ...(pages === 1 || mode === 'repeated' ? { nextCursor: 'next' } : {}),
+      },
+    })
+  })
+  const peer = await connectPeer('https://paper.invalid', 'Paper')
+  try {
+    if (mode === 'repeated') await expect(peer.tools()).rejects.toThrow(/cursor/)
+    else expect(await peer.tools()).toEqual(['read', 'write'])
+  } finally {
+    peer.close()
+  }
 })

@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
-import { GUIDE_TOPIC_SUMMARIES, GUIDE_TOPICS, guideFor } from '../../guide.ts'
+import { GUIDE_TOPICS, guideFor } from '../../guide.ts'
 import {
   describeInspiration,
   INSPIRATION_NO_MATCH_NOTE,
@@ -13,7 +13,7 @@ import {
 import * as imageSearch from '../../imageSearch.ts'
 import { extensions } from '../../extensions.ts'
 import { text, err } from '../responses.ts'
-import { searches } from '../rateLimits.ts'
+import { takeToolSlot } from '../rateLimits.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 /** What this server's integrations add to the main guide. */
@@ -28,11 +28,11 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     'get_guide',
     {
       title: 'Read the Doop agent guide',
-      description: `Read the Doop agent guide. Call with topic "doop-instructions" ONCE before using other Doop tools (the main guide: review checkpoints, the brief, streaming, frames, tokens, components, design quality, etiquette), and again if a long conversation may have compressed it. Other topics, to load when a task needs one: ${GUIDE_TOPICS.filter(
+      description: `Load "doop-instructions" once before other tools. Reload only if lost. It explains when to load each optional topic: ${GUIDE_TOPICS.filter(
         (topic) => topic !== 'doop-instructions',
       )
-        .map((topic) => `"${topic}" (${GUIDE_TOPIC_SUMMARIES[topic]})`)
-        .join('; ')}.`,
+        .map((topic) => `"${topic}"`)
+        .join(', ')}.`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         topic: z.enum(GUIDE_TOPICS).describe('Guide topic to load'),
@@ -63,7 +63,8 @@ export function registerDiscoveryTools(server: McpServer, ctx: ToolContext): voi
     },
     async ({ query, count, canvas_id, agent_name }) => {
       if (!inspirationSearchEnabled()) return text({ ok: true, results: [], note: INSPIRATION_UNAVAILABLE_NOTE })
-      if (!searches.take(ownerId ?? agent_name)) return err('search rate limit — wait a minute')
+      const refusal = takeToolSlot('search', ownerId ?? agent_name)
+      if (refusal) return err(refusal)
       try {
         const results = await searchInspiration(query, count ?? 4)
         if (results.length === 0)

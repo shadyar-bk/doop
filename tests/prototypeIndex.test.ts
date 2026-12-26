@@ -46,6 +46,51 @@ it('expires a queued report without waiting for the active scan or cancelling it
   await expect(indexedPrototypeLinks(next)).resolves.toEqual(prototypeLinks(next))
 })
 
+it('starts the next canvas after an active scan expires without another arrival', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await indexedPrototypeLinks(canvas(frame('warm', button('warm'))))
+  const deadline = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  const active = indexedPrototypeLinks(canvas(frame('A', '<p>test</p>'.repeat(120_000) + button('A'))))
+  const other = { ...canvas(frame('B', button('B'))), id: 'other' }
+  const queued = indexedPrototypeLinks(other)
+  deadline.abort()
+  await expect(active).rejects.toBeInstanceOf(PrototypeScanError)
+  await expect(queued).resolves.toEqual(prototypeLinks(other))
+})
+
+it('discards a worker reply received after the deadline and rescans on retry', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const deadline = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  const run = vi.spyOn(Piscina.prototype, 'run').mockResolvedValueOnce([''])
+  const c = canvas(frame('A', button('A')))
+  const active = indexedPrototypeLinks(c)
+  expect(run).toHaveBeenCalledOnce()
+  deadline.abort()
+  await expect(active).rejects.toBeInstanceOf(PrototypeScanError)
+  await expect(indexedPrototypeLinks(c)).resolves.toEqual(prototypeLinks(c))
+  expect(run).toHaveBeenCalledTimes(2)
+})
+
+it('keeps at most eight reports and skips cancelled scans in arrival order', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const run = vi.spyOn(Piscina.prototype, 'run')
+  const read = (id: string) => indexedPrototypeLinks({ ...canvas(frame(id, button(id))), id })
+  const active = read('active')
+  const deadline = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  const cancelled = read('cancelled')
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+  const queued = ids.map(read)
+  await expect(read('extra')).rejects.toThrow(/busy/)
+  expect(run).toHaveBeenCalledOnce()
+  deadline.abort()
+  await expect(cancelled).rejects.toBeInstanceOf(PrototypeScanError)
+  await Promise.all([active, ...queued, read('extra')])
+  expect(run.mock.calls.map(([input]) => input.canvasId)).toEqual(['active', ...ids, 'extra'])
+})
+
 it('shares one worker scan across simultaneous reads and updates only changed documents', async () => {
   const run = vi.spyOn(Piscina.prototype, 'run')
   const a = frame('A', button('B'))

@@ -19,6 +19,7 @@ import {
 } from './ui/icons'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu'
 import { openSupportChat } from '../lib/posthog'
+import { ReviewShortcut } from './FrameStatusPanel'
 import { AccountMenu } from './DashShell'
 import { useT } from '../lib/i18n'
 
@@ -136,11 +137,8 @@ export function SideRail({
   )
 }
 
-/** One button per tab of the Agents panel — agents, comments, activity,
- *  memory — each opening the panel on that tab, with a live dot while an
- *  agent works or a message waits. Someone who cannot edit gets comments
- *  only: the agents, the activity feed and memory are the editors' tools. The desktop island stacks them; on phones
- *  they run along the top-right corner as their own island. */
+/** Shared by the desktop rail and phone island. Readers can browse
+ *  comments and frame statuses. The other tabs are for editors. */
 function PanelTabButtons({
   onOpen,
   tooltipSide = 'left',
@@ -153,17 +151,31 @@ function PanelTabButtons({
   const proposalPending = useStore((s) => s.proposals.some((p) => p.status === 'pending'))
   const openThreads = useOpenThreadCount()
   const canEdit = useStore(canEditOpenCanvas)
-  const comments = (
-    <ToolbarControl
-      side={tooltipSide}
-      label={openThreads ? t('canvas.commentsOpen', { open: openThreads }) : t('canvas.comments')}
-      onClick={() => onOpen('comments')}
-    >
-      <CommentIcon />
-      {openThreads > 0 && <ToolbarDot className="bg-brand" />}
-    </ToolbarControl>
+  const shared = (
+    <>
+      <ToolbarControl
+        side={tooltipSide}
+        label={openThreads ? t('canvas.commentsOpen', { open: openThreads }) : t('canvas.comments')}
+        onClick={() => onOpen('comments')}
+      >
+        <CommentIcon />
+        {openThreads > 0 && <ToolbarDot className="bg-brand" />}
+      </ToolbarControl>
+      <ReviewShortcut
+        data-review-shortcut
+        side={tooltipSide}
+        onClick={(event) => {
+          onOpen('review')
+          if (event.detail === 0) {
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLElement>('[data-review-panel] [role="combobox"]')?.focus(),
+            )
+          }
+        }}
+      />
+    </>
   )
-  if (!canEdit) return comments
+  if (!canEdit) return shared
   return (
     <>
       <ToolbarControl
@@ -174,7 +186,7 @@ function PanelTabButtons({
         <SparkIcon />
         {working > 0 && <ToolbarDot className="bg-success" />}
       </ToolbarControl>
-      {comments}
+      {shared}
       <ToolbarControl side={tooltipSide} label={t('canvas.activity')} onClick={() => onOpen('activity')}>
         <PulseIcon />
       </ToolbarControl>

@@ -59,6 +59,16 @@ beforeEach(() => {
   mocks.pickModel.mockReset()
 })
 
+it('keeps a stopped card unchanged when its sibling receives a reply', async () => {
+  seed([card('a'), card('b')])
+  await actions.takeQueuedCardsFor(CANVAS, AGENT)
+  await actions.stopCard(CANVAS, 'a', 'Bob')
+  await actions.recordWorkReply(CANVAS, { cardIds: ['a', 'b'], feedbackIds: [] }, 'done', 'model')
+  expect((await cardById('a')).reply).toBeUndefined()
+  expect((await cardById('a')).ranOn).toBeUndefined()
+  expect((await cardById('b')).reply).toBe('done')
+})
+
 describe('stopping a card', () => {
   it('pauses a running card with who stopped it, and Retry starts it over', async () => {
     seed([card('c1')])
@@ -77,6 +87,27 @@ describe('stopping a card', () => {
     await actions.completeCard(CANVAS, 'c1')
     await actions.stopCard(CANVAS, 'c1', 'Bob')
     expect((await cardById('c1')).failedAt).toBeUndefined()
+  })
+
+  it('ignores an old reply and handoff after the same agent claims the retry', async () => {
+    seed([{ ...card('c1'), pipeline: [DEFAULT_ROLE_ID, DEFAULT_ROLE_ID] }])
+    const old = Symbol()
+    const current = Symbol()
+    const actor = { name: AGENT, kind: 'agent' as const, color: '#000' }
+    await actions.takeQueuedCardsFor(CANVAS, AGENT, undefined, undefined, old)
+    await actions.stopCard(CANVAS, 'c1', 'Bob')
+    await actions.retryCard(CANVAS, 'c1', 'Bob')
+    await actions.takeQueuedCardsFor(CANVAS, AGENT, undefined, undefined, current)
+
+    await actions.recordWorkReply(CANVAS, { cardIds: ['c1'], feedbackIds: [], claim: old }, 'Old answer', 'Test')
+    await actions.advanceCard(CANVAS, 'c1', actor, old)
+    await actions.failCard(CANVAS, 'c1', 'Old failure', old)
+    const retried = await cardById('c1')
+    expect(retried).toMatchObject({ stage: 0, agentName: AGENT })
+    expect(retried.reply).toBeUndefined()
+    expect(retried.failedAt).toBeUndefined()
+    await actions.advanceCard(CANVAS, 'c1', actor, current)
+    expect((await cardById('c1')).stage).toBe(1)
   })
 
   it('is never handed down the pipeline by the run that was working it', async () => {
@@ -118,6 +149,45 @@ describe('a run whose card is stopped', () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(await cardById('c1')).toMatchObject({ failureReason: 'Stopped by Bob.' })
     expect((await cardById('c1')).endedAt).toBeUndefined()
+  })
+
+  it('runs a retried card separately when the original batch fails', async () => {
+    seed([card('a'), card('b')])
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => (finish = resolve))
+    const runHarness = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        await pending
+        return { success: false, fromDoop: true, text: 'Original failure' }
+      })
+      .mockResolvedValue({ success: false, fromDoop: true, text: 'Retry failure' })
+    mocks.pickModel.mockResolvedValue({ provider: 'claude-local', label: 'Test', userId: 'ann', runHarness })
+
+    const resident = await import('../server/resident.ts')
+    resident.onFeedback(CANVAS)
+    try {
+      await vi.waitFor(() => expect(runHarness).toHaveBeenCalledOnce())
+      expect((await cardById('a')).agentName).toBe(AGENT)
+      expect((await cardById('b')).agentName).toBe(AGENT)
+      await actions.stopCard(CANVAS, 'a', 'Bob')
+      await actions.stopCard(CANVAS, 'a', 'Bob')
+      const input = { retry: 'a' }
+      const plan = await actions.planSubmission(CANVAS, 'Bob', input)
+      if (plan?.action !== 'retry') throw new Error('expected a retry')
+      await actions.startSubmission(CANVAS, 'Bob', input, plan)
+      expect((await cardById('a')).failedAt).toBeUndefined()
+      expect(runHarness.mock.calls[0]![0].signal.aborted).toBe(false)
+    } finally {
+      finish()
+    }
+
+    await vi.waitFor(async () => expect((await cardById('b')).failureReason).toBe('Original failure'))
+    await vi.waitFor(() => expect(runHarness).toHaveBeenCalledTimes(2))
+    expect(runHarness.mock.calls[1]![0].prompt).toContain('card a')
+    expect(runHarness.mock.calls[1]![0].prompt).not.toContain('card b')
+    await vi.waitFor(async () => expect((await cardById('a')).failureReason).toBe('Retry failure'))
+    expect((await cardById('b')).failureReason).toBe('Original failure')
   })
 
   it('stays stopped when Retry lands before the stopped run has let go', async () => {

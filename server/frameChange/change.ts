@@ -31,6 +31,8 @@ export interface FrameChange<Name extends JobName, Result> {
   input: (basis: Basis) => JobInput<Name>
   /** the input again with what the job found missing from it; nothing when it had all it needs */
   complete?: (output: JobOutput<Name>, input: JobInput<Name>) => JobInput<Name> | undefined
+  /** Runs on each attempt, before the final synchronous checks and write. */
+  beforeCommit?: () => Promise<void>
   /** Puts the result in the store. It is called only while everything the result was worked out from still stands,
    *  and must be synchronous, so that nothing can come between that check and the write. */
   commit: (output: JobOutput<Name>, basis: Basis) => Result
@@ -70,6 +72,7 @@ export async function changeFrames<Name extends JobName, Result>(change: FrameCh
     if (attempt === ATTEMPTS) throw new CanvasBusyError()
     const stands = watch(basis, change.frameAlone)
     const output = await workOut(change, change.input(basis))
+    if (change.beforeCommit) await change.beforeCommit()
     change.turn?.signal.throwIfAborted()
     if (!change.readOnly) requireFeeder(canvasId, 'a change worked out on a worker')
     if (stands()) {

@@ -145,14 +145,28 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
       description:
         'Fetch and claim any open human feedback requests on a canvas. Tools that change the canvas deliver feedback automatically and read-only tools announce waiting requests, so call this when a result says feedback is waiting, or when you are specifically checking for feedback, e.g. an agent whose job is to poll the canvas every few minutes and address whatever humans have requested. Claiming assigns the requests to you: address each one, then review with get_frame_screenshot.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-      inputSchema: { canvas_id: z.string(), agent_name: agentName },
+      inputSchema: {
+        canvas_id: z.string(),
+        agent_name: agentName,
+        retry: z.boolean().optional().describe('Set when retrying a poll after a lost reply.'),
+        claim_id: z.string().uuid().optional().describe('New UUID per poll. Reuse only to recover a lost reply.'),
+      },
     },
-    async ({ canvas_id, agent_name }) => {
+    async ({ canvas_id, agent_name, claim_id, retry }) => {
       if (!(await canvasFor(canvas_id, 'edit'))) return noCanvas(canvas_id)
       const actor = actorFrom(agent_name)
-      const fbs = await actions.takeFeedbackFor(canvas_id, actor)
-      if (fbs.length === 0) return text({ feedback: [], note: 'No open feedback requests right now.' })
+      const poll = claim_id ? await actions.pollFeedback(canvas_id, actor, claim_id, retry) : undefined
+      if (retry && !poll?.replayed)
+        return text({
+          feedback: [],
+          replayed: false,
+          note: 'The original feedback assignment is unknown. No new work was claimed.',
+        })
+      const fbs = poll?.feedback ?? (await actions.takeFeedbackFor(canvas_id, actor))
+      const receipt = poll ? { replayed: poll.replayed } : {}
+      if (fbs.length === 0) return text({ ...receipt, feedback: [], note: 'No open feedback requests right now.' })
       return text({
+        ...receipt,
         feedback: await describeFeedback(canvas_id, fbs, actor),
         note: "These requests are now assigned to you. Address each one (a human request overrides the don't-touch-others'-frames etiquette), review with get_frame_screenshot, and update your set_status.",
       })

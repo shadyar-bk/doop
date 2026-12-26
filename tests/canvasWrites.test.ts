@@ -68,7 +68,7 @@ const { blankComponent, prepareFrameHtml } = await import('../server/components.
 const { frameMapOf, keepFrameMap } = await import('../server/frameMaps.ts')
 const { restingMap } = await import('../shared/frameLift.ts')
 const { restingHtml } = await import('../shared/frameRest.ts')
-const { ComponentError, compactFrameHtml, createComponentFromHtml, instancesIn, updateComponent } =
+const { ComponentError, compactFrameHtml, createComponentFromHtml, frameForAgent, instancesIn, updateComponent } =
   await import('../server/componentActions.ts')
 const { openTransaction, transaction } = await import('../server/journal.ts')
 const { setActorCanvas } = await import('../server/actorCanvasRegistry.ts')
@@ -335,6 +335,17 @@ describe('a browser save of a large frame of components', () => {
     await save(frame, frame.html.replace('before', 'after'))
     expect(run).toHaveBeenCalledOnce()
     expect(frame.html).toContain('<p>after</p>')
+  })
+
+  it('reads the compact HTML and instances together once for get_frame', async () => {
+    const frame = screen()
+    const whole = { ...frame }
+    const expected = { html: compactFrameHtml(whole), instances: instancesIn(whole) }
+    const read = vi.spyOn(await import('../server/framePatch.ts'), 'readAgentFrame')
+    expect(frameForAgent(frame)).toEqual(expected)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(frameForAgent(whole)).toEqual(expected)
+    expect(frameForAgent(frame, true)).toEqual(frameForAgent(whole, true))
   })
 
   it('reads to an agent as the whole frame does, and takes its edits from what it read', async () => {
@@ -1375,6 +1386,19 @@ describe('streams into large frames', () => {
     expect(frame.html).toBe(html)
   })
 
+  it('does not retry an old ending on a replacement stream while the worker is busy', async () => {
+    const frame = screen()
+    const actor = { ...agent, agentKey: 'account' }
+    await append(frame, opening + filler, { actor, start: true })
+    let replacement
+    meanwhile(() => {
+      actions.appendFrameHtml(frame.id, '<p>Second</p>', actor, { start: true })
+      replacement = [frame.html, frame.updatedAt, structuredClone(actions.streamState(frame.id))]
+    })
+    await expect(append(frame, '<p>Late</p>', { actor, done: true })).rejects.toThrow(/restarted/)
+    expect([frame.html, frame.updatedAt, actions.streamState(frame.id)]).toEqual(replacement)
+  })
+
   it('takes a step again when a component changed while the worker had it', async () => {
     const frame = await streamed(`<doop-use component="${badge}"></doop-use>`)
     meanwhile(() => updateComponent(canvasId, badge, { html: '<b class="badge">Fresh</b>' }, user))
@@ -1418,6 +1442,33 @@ describe('streams into large frames', () => {
     await vi.waitFor(() => expect(store.getFrame(other.id)!.html).toContain('Streamed'))
   })
 
+  it.each(['idle', 'restarted', 'active'])('expires only the original idle stream (%s)', async (mode) => {
+    const frame = screen()
+    const actor = { ...agent, agentKey: 'account' }
+    await append(frame, opening + filler, { actor, start: true })
+    const initial = actions.streamState(frame.id)!
+    let replacement
+    run.mockClear()
+    if (mode !== 'idle')
+      meanwhile(() => {
+        if (mode === 'restarted') {
+          actions.appendFrameHtml(frame.id, opening + '<p>Second</p>' + filler, actor, { start: true })
+          // Even an identical timestamp must not make a new attempt the target of the old expiry.
+          actions.streamState(frame.id)!.lastActivity = initial.lastActivity
+        } else {
+          initial.lastActivity += 1
+        }
+        replacement = [frame.html, frame.updatedAt, structuredClone(actions.streamState(frame.id))]
+      })
+    await settleIdleStreams(Date.now() + 60_000)
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ job: 'streamFrame', input: { step: { kind: 'settle' } } })
+    if (mode === 'idle') expect(actions.isFrameMidStream(frame.id)).toBe(false)
+    else {
+      if (mode === 'restarted') expect(run.mock.calls.length).toBeGreaterThan(1)
+      expect([frame.html, frame.updatedAt, actions.streamState(frame.id)]).toEqual(replacement)
+    }
+  })
+
   it('settles one nobody sends to any more, and lets a chunk that comes meanwhile wait for it', async () => {
     const frame = await streamed(`<doop-use component="${badge}"></doop-use><script>half(`)
     updateComponent(canvasId, badge, { html: '<b class="badge">Fresh</b>' }, user)
@@ -1454,6 +1505,32 @@ describe('settling idle streams', () => {
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, user)
     return frame
   }
+
+  it('leaves a restarted stream open when its clock repeats during a revision wait', async () => {
+    const frame = actions.createFrame(canvasId, { name: 'clock' }, agent)!
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi.spyOn(store, 'revisionsGate')
+    try {
+      actions.appendFrameHtml(frame.id, '<p>old</p>', agent, { start: true })
+      spy.mockReturnValueOnce(gate)
+      const pass = settleIdleStreams(Date.now() + 60000)
+      expect(spy).toHaveBeenCalled()
+      actions.appendFrameHtml(frame.id, '<p>new</p>', agent, { start: true })
+      release()
+      await pass
+      expect(actions.isFrameMidStream(frame.id)).toBe(true)
+      expect(frame.html).toContain('new')
+    } finally {
+      release()
+      actions.appendFrameHtml(frame.id, '', agent, { done: true })
+      spy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 
   it('leaves open a stream that receives a chunk while an earlier one settles', async () => {
     const first = actions.createFrame(canvasId, { name: 'First' }, agent)!

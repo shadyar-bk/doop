@@ -327,6 +327,8 @@ export async function deleteCanvasRowOnlyFor(
     const [row] = deleted
     if (!row) return undefined
     await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
+    // The caller may never get to schedule the in-memory cleanup after this commit.
+    await deleteFrameRows(tx, canvasId)
     await backendNamed(row.frameStore).noteDeletion(tx, canvasId)
     return { onActor: row.frameStore === 'actor' }
   })
@@ -704,18 +706,20 @@ export async function getFrameVersion(frameId: string, versionId: string): Promi
  *  @public */
 export async function writeAssetRefs(frame: Frame, html: string): Promise<void> {
   const { id, canvasId, updatedAt } = frame
-  await awaited(fileActorOutline(frame, html, updatedAt))
   return awaited(
-    db.transaction(async (tx) => {
-      const [row] = await tx
-        .select({ updatedAt: t.frames.updatedAt, pending: t.frames.assetRefsPending })
-        .from(t.frames)
-        .where(and(eq(t.frames.id, id), eq(t.frames.canvasId, canvasId)))
-        .for('update')
-      if (row && row.updatedAt > updatedAt) return
-      await syncAssetRefs({ id, canvasId }, html, tx)
-      if (row?.pending && row.updatedAt === updatedAt)
-        await tx.update(t.frames).set({ assetRefsPending: null }).where(eq(t.frames.id, id))
+    frameQueue.inFrameOrder(id, canvasId, async () => {
+      await fileActorOutline(frame, html, updatedAt)
+      await db.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ updatedAt: t.frames.updatedAt, pending: t.frames.assetRefsPending })
+          .from(t.frames)
+          .where(and(eq(t.frames.id, id), eq(t.frames.canvasId, canvasId)))
+          .for('update')
+        if (!row || row.updatedAt > updatedAt) return
+        await syncAssetRefs({ id, canvasId }, html, tx)
+        if (row.pending && row.updatedAt === updatedAt)
+          await tx.update(t.frames).set({ assetRefsPending: null }).where(eq(t.frames.id, id))
+      })
     }),
   )
 }
@@ -723,9 +727,8 @@ export async function writeAssetRefs(frame: Frame, html: string): Promise<void> 
 /** A frame rendered again in memory with no write of it (a component it uses changed its
  *  markup, store.rerenderFrame): the assets it shows may have changed with the component. */
 export function refreshAssetRefs(frame: Frame) {
-  /* not retried: a frame's saves write its refs outside the row queue, and a late retry could
-     put back older ones. The frame's next save puts a failed one right. */
-  swallow(syncAssetRefs(frame, frame.html))
+  const html = frame.html
+  swallow(frameQueue.inFrameOrder(frame.id, frame.canvasId, () => syncAssetRefs(frame, html)))
 }
 
 /** Saves of these frames still waiting their turn are not made: their canvas is deleted, and a
@@ -734,14 +737,21 @@ export function dropFrameSaves(frames: readonly Pick<Frame, 'id'>[]) {
   for (const { id } of frames) frameQueue.cancel(id)
 }
 
+async function deleteFrameRows(writer: Pick<Db, 'delete' | 'select'>, canvasId: string) {
+  const frames = writer.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId))
+  await writer.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, frames))
+  await writer.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+}
+
 /** `onActor`: what `deleteCanvasRowOnlyFor` answered, for a canvas this process never read. */
 export function deleteCanvas(canvasId: string, onActor?: boolean) {
   const backend = onActor === undefined ? backendOf(canvasId) : backendNamed(onActor ? 'actor' : null)
   const kept = backend.deleteDesign(canvasId)
   /* a debounced row write must not put a frame of the deleted canvas back */
   for (const frameId of kept) frameQueue.cancel(frameId)
+  const saved = frameQueue.cancelCanvas(canvasId)
   /* by ID too: a canvas from before its frames had rows here has none for the purge below to find */
-  if (kept.length) swallow(db.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, kept)))
+  if (kept.length) swallow(saved.then(() => db.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, kept))))
   /* a row write of the canvas still queued (a run's reply, then its completion) would
      otherwise put its row back after the delete: every delete waits for them */
   const written = pendingRowWrites(canvasId)
@@ -752,15 +762,8 @@ export function deleteCanvas(canvasId: string, onActor?: boolean) {
     })
   /* refs must go before the frames rows the subquery reads */
   purge(t.frames, async () => {
-    await db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-    await db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+    await saved
+    await db.transaction((tx) => deleteFrameRows(tx, canvasId))
   })
   purge(t.propertyEdits, () => db.delete(t.propertyEdits).where(eq(t.propertyEdits.canvasId, canvasId)))
   purge(t.tasks, () => db.delete(t.tasks).where(eq(t.tasks.canvasId, canvasId)))
@@ -796,18 +799,18 @@ const frameDeletes = new Map<string, string>()
 
 export function deleteFrame(frameId: string, canvasId: string) {
   frameQueue.cancel(frameId)
-  /* not retried: a frame's saves are not in the row queue, so a late retry could delete the row
-     of a frame brought back since */
+  // An insert already running must finish before the delete, and a restored
+  // frame must wait for both its old row and its image references to go.
   frameDeletes.set(frameId, canvasId)
   swallow(
-    db
-      .delete(t.frames)
-      .where(eq(t.frames.id, frameId))
-      .then(() => {
-        if (frameDeletes.get(frameId) === canvasId) frameDeletes.delete(frameId)
-      }),
+    frameQueue.inFrameOrder(frameId, canvasId, async () => {
+      await db.transaction(async (tx) => {
+        await tx.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId))
+        await tx.delete(t.frames).where(eq(t.frames.id, frameId))
+      })
+      if (frameDeletes.get(frameId) === canvasId) frameDeletes.delete(frameId)
+    }),
   )
-  swallow(db.delete(t.assetRefs).where(eq(t.assetRefs.frameId, frameId)))
   void queueVersionWrite(frameId, versionCanvas(frameId) ?? '', () =>
     db.delete(t.frameVersions).where(eq(t.frameVersions.frameId, frameId)),
   )
