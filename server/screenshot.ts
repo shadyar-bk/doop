@@ -278,7 +278,7 @@ async function loadFrameInto(
   page: Page,
   frame: Frame,
   fitting = false,
-  delayMs = DEFAULT_CAPTURE_DELAY_MS,
+  delayMs: number | 'still' = DEFAULT_CAPTURE_DELAY_MS,
 ): Promise<void> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   await guardPublicPageRequests(page, {
@@ -294,11 +294,13 @@ async function loadFrameInto(
      layout/computed-style inspection; full-page content remains in the DOM. */
   await page.setViewport(frameViewport(frame.width, fitting ? frame.height : Math.min(frame.height, 4000)))
   const html = frameDocument(frame)
+  let loaded = false
   try {
     await page.setContent(html, {
       waitUntil: 'load',
       timeout: 8000,
     })
+    loaded = true
   } catch (error) {
     if (fitting) throw error
     /* Slow external resources: inspect whatever has rendered. */
@@ -307,6 +309,24 @@ async function loadFrameInto(
      without this a capture intermittently shows the fallback fonts */
   const fonts = await settleFonts(page.mainFrame())
   if (fitting && fonts !== 'loaded') throw new Error('Fonts did not settle while fitting the frame.')
+  if (delayMs === 'still') {
+    /* A static document has its layout once the fonts settle. Check the source as well:
+       scripts can remove themselves, and CSS images can animate outside getAnimations(). */
+    if (
+      loaded &&
+      fonts === 'loaded' &&
+      !/<script|\bon[a-z]+\s*=|url\s*\(|@import|image-set|\\/i.test(html) &&
+      (await page.evaluate(
+        () =>
+          !document.querySelector(
+            'img, image, input[type=image], svg, link, iframe, object, embed, audio, video, canvas, meta[http-equiv], [background]',
+          ) && document.getAnimations().length === 0,
+      ))
+    ) {
+      return
+    }
+    delayMs = DEFAULT_CAPTURE_DELAY_MS
+  }
   await new Promise((resolve) => setTimeout(resolve, delayMs))
 }
 
@@ -1031,7 +1051,7 @@ export function renderFrame(
       'rendering the frame',
       RENDER_TIMEOUT_MS,
       async (page) => {
-        await loadFrameInto(page, frame, false, opts.delayMs)
+        await loadFrameInto(page, frame, false, opts.delayMs ?? (opts.finishAnimations ? 'still' : undefined))
         return screenshotOn(page, frame, scale, opts)
       },
       { priority: opts.priority },
