@@ -247,8 +247,10 @@ it('instances placed in it, changed and cut loose', async () => {
 })
 
 it.each([
+  ['small frame', '<html><body><h1>Properties</h1></body></html>'],
   ['little of it components', plain('Properties')],
   ['nearly all of it components', screen('Properties')],
+  ['components with a plain sibling', screen('Properties', '<aside>Keep me</aside>')],
 ])(
   'properties of instances set in the editor, and one cut loose: %s',
   async (_kind, html) => {
@@ -300,6 +302,7 @@ it.each([
     expect((await send(set.command)).answer).toMatchObject({ kind: 'repeated', changed: true })
     expect((await send(change)).answer).toMatchObject({ kind: 'conflict' })
     expect(await labels()).toEqual(['changed', 'second'])
+    if (html.includes('<aside>')) expect((await frameNow(id)).html).toContain('<aside>Keep me</aside>')
     const undo = { type: 'reverse-component-property', targetRequestId: set.command.requestId }
     expect((await send(undo)).answer).toMatchObject(committed)
     expect(await labels()).toEqual(['first', 'second'])
