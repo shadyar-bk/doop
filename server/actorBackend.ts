@@ -26,7 +26,7 @@ import * as t from './db/schema.ts'
 import { insertCopyRows } from './db/writes/canvasRow.ts'
 import type { FrameSaves } from './db/writes/frameQueue.ts'
 import { fileOutline } from './db/writes/frameOutline.ts'
-import { saveRow, syncAssetRefs } from './db/writes/frameRow.ts'
+import { saveRow } from './db/writes/frameRow.ts'
 import { swallow } from './db/writes/lifecycle.ts'
 import { atRest, restingComponents, restingVersion } from './db/writes/restingHtml.ts'
 import { htmlLoaded, residentSource } from './frameHtml.ts'
@@ -120,10 +120,9 @@ async function writeFrameRow(f: Frame, _mustLand: boolean, saves: FrameSaves): P
   const html = htmlLoaded(f) ? f.html : undefined
   const row = frameRow(f, '')
   const outline = filedOutline(f)
-  await saveRow(row, outline, html === undefined && describedStill(f))
+  await saveRow(row, outline, html === undefined && describedStill(f), html)
   if (outline && f.updatedAt === row.updatedAt) keepOutline(f, outline)
   if (html !== undefined) {
-    await syncAssetRefs(f, html)
     if (!outline) await fileActorOutline(f, html, row.updatedAt)
   }
   saves.stored(generation)
