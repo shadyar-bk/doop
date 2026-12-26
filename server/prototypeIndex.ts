@@ -27,11 +27,46 @@ function tooLarge() {
   return new PrototypeScanError('Too many interactions to return in one prototype report.')
 }
 
+// An aborted Piscina worker can leave its internal queue without a worker.
+// Keep one batch per admitted report here so the next run can start a replacement.
+let scanning = false
+const waiting = new Set<() => void>()
+
+async function scanBatch(input: Parameters<typeof scan>[0], signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (scanning) {
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => {
+        waiting.delete(start)
+        reject(signal.reason)
+      }
+      const start = () => {
+        signal.removeEventListener('abort', cancel)
+        resolve()
+      }
+      waiting.add(start)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
+  }
+  scanning = true
+  try {
+    signal.throwIfAborted()
+    return await pool.run(input, { signal })
+  } finally {
+    const next = waiting.values().next().value
+    if (next) {
+      waiting.delete(next)
+      next()
+    } else scanning = false
+  }
+}
+
 async function fill(canvasId: string, misses: Miss[], remaining: number) {
   const signal = AbortSignal.timeout(TURN_TIMEOUT_MS)
   for (const batch of chunksBySize(misses, (miss) => documentSize(miss.input), readBatchChars)) {
     // One outstanding batch per report lets other canvases take a turn.
-    const results = await pool.run({ canvasId, frames: batch.map((miss) => miss.input), remaining }, { signal })
+    const results = await scanBatch({ canvasId, frames: batch.map((miss) => miss.input), remaining }, signal)
+    signal.throwIfAborted()
     if (!results) throw tooLarge()
     for (const [i, { entry }] of batch.entries()) {
       const encoded = results[i]!
