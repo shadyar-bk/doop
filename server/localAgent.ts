@@ -16,10 +16,9 @@ import { localAgentRuns } from './localAgentRuns.ts'
 import { getLocalAgentPreference, saveLocalAgentPreference } from './localAgentPreferences.ts'
 import { capture } from './analytics.ts'
 import { getCliAgentPreferences, saveCliAgentPreference } from './cliAgentPreferences.ts'
-import { store } from './store.ts'
-import { canEditCanvas, canvasesAllowing, canvasesFor } from './access.ts'
+import { canRunAgentTool } from './agentRunAccess.ts'
+import { canvasesAllowing, canvasesFor } from './access.ts'
 import { canvasIdsOpenToEdit } from './accessReads.ts'
-import { isBanned } from './auth.ts'
 import { onFeedback } from './resident.ts'
 import { canvasesWithWaitingWork } from './actions.ts'
 
@@ -169,8 +168,8 @@ export async function handleLocalAgentMcp(req: Request<{ id: string }>, res: Res
   const token = req.headers.authorization?.replace(/^Bearer /, '') ?? ''
   const id = req.params.id ?? ''
   const run = localAgentRuns.authorized(id, token)
-  const canvas = run && (await store.load(run.request.canvasId))
-  if (!run || !canvas || !(await canEditCanvas(run.userId, canvas)) || (await isBanned(run.userId))) {
+  const canExecute = async () => !!run && canRunAgentTool(run.userId, run.request.canvasId)
+  if (!run || !(await canExecute())) {
     res.status(403).json({ error: 'Local run unavailable' })
     return
   }
@@ -187,7 +186,7 @@ export async function handleLocalAgentMcp(req: Request<{ id: string }>, res: Res
     })),
   }))
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const result = await localAgentRuns.execute(id, token, params.name, params.arguments ?? {})
+    const result = await localAgentRuns.execute(id, token, params.name, params.arguments ?? {}, canExecute)
     const content: ContentBlock[] = []
     if (typeof result.content === 'string') content.push({ type: 'text', text: result.content })
     else
