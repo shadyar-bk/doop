@@ -122,11 +122,11 @@ async function writeFrameRow(f: Frame, _mustLand: boolean, saves: FrameSaves): P
   const outline = filedOutline(f)
   await saveRow(row, outline, html === undefined && describedStill(f))
   if (outline && f.updatedAt === row.updatedAt) keepOutline(f, outline)
-  /* a save made while this one was in flight keeps the frame dirty */
+  if (html !== undefined) {
+    await syncAssetRefs(f, html)
+    if (!outline) await fileActorOutline(f, html, row.updatedAt)
+  }
   saves.stored(generation)
-  if (html === undefined) return
-  await syncAssetRefs(f, html)
-  if (!outline) await fileActorOutline(f, html, row.updatedAt)
 }
 
 /** File what a frame uses, whose row is written. `html` is the frame as it renders; its actor
