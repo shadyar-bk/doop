@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { normalizePath, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
@@ -42,8 +43,27 @@ const clipboardTests = [
    stays in view. Locally a failure fails at once. */
 const browserRetry = process.env.CI ? 1 : 0
 
+/* A self-hosted build without analytics needs no SDK or replay extensions. Only substitute
+   imports from the app's analytics adapter: the replay test page loads the recorder directly. */
+function optionalAnalytics(): Plugin {
+  const adapter = normalizePath(fileURLToPath(new URL('./src/lib/posthog.ts', import.meta.url)))
+  const disabled = '\0doop:analytics-off'
+  return {
+    name: 'doop:optional-analytics',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (importer === adapter && id.startsWith('posthog-js/') && !this.environment.config.env.VITE_POSTHOG_KEY)
+        return disabled
+    },
+    load(id) {
+      if (id === disabled) return 'export default { capture() {}, identify() {}, reset() {} }'
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), frameRuntime(), fontPreload()],
+  plugins: [react(), tailwindcss(), frameRuntime(), fontPreload(), optionalAnalytics()],
   test: {
     /* agent worktrees live under .claude/ inside the repo; their copies of the
        suite must not run as ours */
