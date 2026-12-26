@@ -257,6 +257,7 @@ export type CopyPageCommand = {
  *  replacing the design, `done` ends and settles it. Refused when the chunk
  *  adds inline data, read joined to the end of the stream so far (`appendLocally`). */
 export type AppendFrameHtmlCommand = {
+  streamId?: string
   type: 'append-frame-html'
   frameId: string
   chunk: string
@@ -820,8 +821,19 @@ export function runCanvasWrite<const C extends CanvasWrite>(
   submitted: C,
 ): Promise<CanvasWriteResult<C>> {
   /* before any host sees it: Postgres stores no U+0000, and a frame that held one never saved */
-  const command = withoutNul(submitted)
+  let command = withoutNul(submitted)
   try {
+    // Internal callers may omit the attempt. Capture it once, before any delayed dispatch.
+    if (
+      command.type === 'append-frame-html' &&
+      command.actor.agentKey &&
+      !command.start &&
+      command.streamId === undefined
+    ) {
+      const streamId = actions.streamState(command.frameId)?.actor.streamId
+      if (!streamId) throw new WriteRefusedError('No open stream. Read the frame before starting again.')
+      command = { ...command, streamId }
+    }
     checkCommand(canvasId, command)
     const committing = pendingPropertyCommit(canvasId)
     if (committing) {
@@ -1152,6 +1164,7 @@ function appendInline(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
   })
   if (found) return chunkRefusal(found, command.inline)
   const frame = actions.appendFrameHtml(command.frameId, command.chunk, command.actor, {
+    streamId: command.streamId,
     ...(command.start !== undefined ? { start: command.start } : {}),
     ...(command.done !== undefined ? { done: command.done } : {}),
   })

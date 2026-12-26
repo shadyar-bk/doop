@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { COMPONENT_ISSUE_CODES, type ComponentDef, type ComponentIssue } from './components.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import {
@@ -15,7 +15,7 @@ import { sameSource, storedForm, topSettled } from './frameCompose.ts'
 import { isDesignChange, type FrameFields } from './frameFields.ts'
 import { restingHtml } from './frameRest.ts'
 import type { PrepareOptions } from './framePipeline.ts'
-import { refuseUnclosedUses } from './writeRefusal.ts'
+import { refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
 import { EMBEDDED_MIN_LENGTH, newInlineData, type InlineData, type Surface } from './inlineData.ts'
 import { applyRename, type TokenRename } from './tokenCommands.ts'
 import type { Frame } from './types.ts'
@@ -47,6 +47,9 @@ import type { Frame } from './types.ts'
 /** Who streams: a name at least. The server keeps its `Actor`, which the room is told of. */
 export interface StreamWriter {
   name: string
+  agentKey?: string
+  /** Kept with the writer in the actor's existing JSON row. */
+  streamId?: string
 }
 
 /** One stream into a frame, as a host keeps it. */
@@ -121,7 +124,23 @@ export interface ChunkWrite<W extends StreamWriter = StreamWriter> {
   stream: StreamRecord<W>
 }
 
+/** A keyed agent continues only its open attempt. Plain web and resident appends
+ *  can still begin without start. */
+export function checkStreamWriter(actor: StreamWriter, opts: ChunkOptions, open?: StreamRecord) {
+  if (opts.start || (!actor.agentKey && !open?.actor.agentKey)) return
+  if (
+    !open ||
+    actor.agentKey !== open.actor.agentKey ||
+    actor.name !== open.actor.name ||
+    (opts.streamId !== undefined && opts.streamId !== open.actor.streamId)
+  )
+    throw new WriteRefusedError(
+      'This stream ended, restarted or belongs to another writer. Read the frame before starting again.',
+    )
+}
+
 export interface ChunkOptions {
+  streamId?: string
   start?: boolean
   done?: boolean
   /** an agent's chunk: a `<doop-use>` its override markup leaves open is refused at once (no
@@ -152,6 +171,7 @@ export function chunkWrite<W extends StreamWriter>(
   now: number,
   open: StreamRecord<W> | undefined = host.stream(frameId),
 ): ChunkWrite<W> {
+  checkStreamWriter(actor, opts, open)
   const starting = !!opts.start || !open
   const escaped = starting ? looksEscapedHtml(chunk) : open.escaped
   const piece = escaped ? decodeEscapedHtml(chunk) : chunk
@@ -172,7 +192,7 @@ export function chunkWrite<W extends StreamWriter>(
       ? joined
       : midStreamDocument(joined, host.components(), () => host.supplies(), host.leanFrames)
   const stream: StreamRecord<W> = {
-    actor: starting ? actor : open.actor,
+    actor: !starting ? open.actor : actor.agentKey ? { ...actor, streamId: opts.streamId ?? randomUUID() } : actor,
     escaped,
     lastActivity: now,
     base: starting ? prior : open.base,
@@ -305,6 +325,7 @@ export type StreamCommand =
       ifUpdatedAt?: number
       chunk: string
       actor: StreamWriter
+      streamId?: string
       start?: boolean
       done?: boolean
       inline?: Surface
@@ -383,7 +404,12 @@ function appendChunk(
   const inline = chunkInlineData(command.chunk, { start: command.start, stream: open, html: prior })
   if (inline) return { ok: false, inline: inline.found, completes: inline.completes }
   /* an agent's chunk (it names its surface) is refused for a <doop-use> it leaves open */
-  const opts = { start: command.start, done: command.done, refuseUnclosed: !!command.inline }
+  const opts = {
+    streamId: command.streamId,
+    start: command.start,
+    done: command.done,
+    refuseUnclosed: !!command.inline,
+  }
   const write = chunkWrite(store, command.frameId, prior, command.chunk, command.actor, opts, now(), open)
   let frame = writeHtml(store, before, prior, write.html, command.actor.name, now)
   let writes = 1
@@ -551,6 +577,8 @@ export function checkStreamCommand(command: unknown): asserts command is StreamC
     if (command.ifUpdatedAt !== undefined && !Number.isFinite(command.ifUpdatedAt))
       throw new InvalidCommandError('ifUpdatedAt is not a finite number')
     checkWriter(command.actor, 'append-frame-html')
+    if (command.streamId !== undefined && (typeof command.streamId !== 'string' || !command.streamId))
+      throw new InvalidCommandError('invalid stream id')
     for (const flag of ['start', 'done'] as const)
       if (command[flag] !== undefined && typeof command[flag] !== 'boolean')
         throw new InvalidCommandError(`${flag} is not a boolean`)

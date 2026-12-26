@@ -19,7 +19,15 @@ import { onCopy, prepareOnCopy, type CanvasCopy } from './canvasCopy.ts'
 
 /** The next chunk of a stream, or the settling of one nobody sends to any more. */
 export type StreamStep =
-  | { kind: 'chunk'; actor: Actor; chunk: string; start?: boolean; done?: boolean; refuseUnclosed: boolean }
+  | {
+      kind: 'chunk'
+      actor: Actor
+      streamId?: string
+      chunk: string
+      start?: boolean
+      done?: boolean
+      refuseUnclosed: boolean
+    }
   | { kind: 'settle'; actor: Actor }
 
 export interface StreamInput extends CanvasCopy {
@@ -76,7 +84,7 @@ function chunked(host: CopiedStream, { frameId }: StreamInput, step: StreamStep 
     prior,
     chunk,
     actor,
-    { start, done, refuseUnclosed },
+    { start, done, refuseUnclosed, streamId: step.streamId },
     Date.now(),
   )
   return { html, started: starting, adopted }

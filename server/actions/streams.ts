@@ -14,11 +14,14 @@ import { htmlLoaded } from '../frameHtml.ts'
 import { isActorCanvas } from '../actorFrames.ts'
 import {
   chunkWrite,
+  checkStreamWriter,
+  type ChunkOptions,
   type CarriedStream,
   isIdleStream,
   settlingWrite,
   streamClosing,
   type StreamHost,
+  type StreamRecord,
 } from '../../shared/streamCommands.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, logActivity } from './effects.ts'
@@ -115,6 +118,7 @@ export const commitStreamStep = atomic(function commitStreamStep(
   if (!before) return undefined
   const { canvasId } = before
   const { kind, actor } = step
+  if (step.kind === 'chunk') checkStreamWriter(actor, step, memoryStreams.stream(frameId))
   const base = started ? before.html : memoryStreams.stream(frameId)?.base
   for (const def of saved) store.saveComponent(canvasId, def)
   if (icons) warmHostedIcons(icons)
@@ -240,12 +244,12 @@ export function appendFrameHtml(
   frameId: string,
   chunk: string,
   actor: Actor,
-  opts: { start?: boolean; done?: boolean } = {},
+  opts: ChunkOptions = {},
 ): Frame | undefined {
   try {
     return appendChunk(frameId, chunk, actor, opts)
   } catch (error) {
-    chunkComesAgain(frameId, error)
+    chunkComesAgain(frameId, error, actor, opts.streamId)
     throw error
   }
 }
@@ -253,17 +257,18 @@ export function appendFrameHtml(
 /** A chunk refused for a <doop-use> it leaves open, or for a canvas too busy to take it: the stream stays open for it
  *  to come again, and that counts as the agent at work, so the idle sweep does not settle the stream meanwhile. Set
  *  past the chunk's undo, and not journaled, so the refusal's undo keeps it. */
-export function chunkComesAgain(frameId: string, error: unknown) {
+export function chunkComesAgain(frameId: string, error: unknown, actor: Actor, streamId?: string) {
   if (!(error instanceof WriteRefusedError || error instanceof RetryLaterError)) return
-  const stream = memoryStreams.stream(frameId)
-  if (stream) stream.lastActivity = Date.now()
+  const stream: StreamRecord | undefined = memoryStreams.stream(frameId)
+  if (stream && actor.agentKey === stream.actor.agentKey && (!streamId || stream.actor.streamId === streamId))
+    stream.lastActivity = Date.now()
 }
 
 const appendChunk = atomic(function appendChunk(
   frameId: string,
   chunk: string,
   actor: Actor,
-  opts: { start?: boolean; done?: boolean },
+  opts: ChunkOptions,
 ): Frame | undefined {
   const before = store.getFrame(frameId)
   if (!before) return undefined
