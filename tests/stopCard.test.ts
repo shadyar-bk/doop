@@ -119,6 +119,29 @@ describe('stopping a card', () => {
   })
 })
 
+it('keeps the agent reply on the card and out of run logs', async () => {
+  seed([card('c1')])
+  const marker = 'synthetic-private-reply-8246'
+  const runHarness = vi.fn().mockResolvedValue({ success: true, text: marker })
+  mocks.pickModel.mockResolvedValue({
+    provider: 'claude-local',
+    label: 'Test',
+    userId: 'ann',
+    runHarness,
+    run: vi.fn(),
+  })
+  const resident = await import('../server/resident.ts')
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    resident.onFeedback(CANVAS)
+    await vi.waitFor(async () => expect((await cardById('c1')).reply).toBe(marker))
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('[resident] run end'))
+    expect(JSON.stringify(log.mock.calls)).not.toContain(marker)
+  } finally {
+    log.mockRestore()
+  }
+})
+
 describe('a run whose card is stopped', () => {
   it('aborts the model turn in flight and does not complete the card', async () => {
     seed([card('c1')])

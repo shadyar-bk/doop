@@ -111,18 +111,37 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+async function retry(after: number) {
+  const before = room.socket
+  before!.onclose!({ code: 1006 })
+  await vi.advanceTimersByTimeAsync(after - 1)
+  expect(room.socket).toBe(before)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(room.socket).not.toBe(before)
+}
+
+it('keeps a pending page read when a previous connection retries', async () => {
+  await join([home, card], ['first'])
+  vi.useFakeTimers()
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const hide = showFrames(['card'])
+  try {
+    expect(sent('page:load').map((m) => m.pageId)).toEqual(['second'])
+    deliver({ type: 'page:failed', pageId: 'second' })
+    await retry(900)
+    init(wire([home, card], ['first']), ['first'])
+    expect(sent('page:load').map((m) => m.pageId)).toEqual(['second', 'second'])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(sent('page:load')).toHaveLength(2)
+  } finally {
+    hide()
+  }
+})
+
 it('spreads room retries, backs off through failed joins and resets after init', async () => {
   await join([home], ['first'])
   vi.useFakeTimers()
   const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
-  async function retry(after: number) {
-    const before = room.socket
-    before!.onclose!({ code: 1006 })
-    await vi.advanceTimersByTimeAsync(after - 1)
-    expect(room.socket).toBe(before)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(room.socket).not.toBe(before)
-  }
   for (const ms of [900, 1800, 3600, 7200, 14_400, 15_000, 15_000]) await retry(ms)
   init(wire([home], ['first']), ['first'])
   random.mockReturnValue(0)

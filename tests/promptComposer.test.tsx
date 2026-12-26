@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Fragment, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas } from '../shared/types'
@@ -48,15 +48,17 @@ const canvas = { id: 'c1', name: 'Canvas', frames: [], pages: [] } as unknown as
 let container: HTMLDivElement
 let root: Root
 
-async function render() {
+async function render(Wrapper = Fragment) {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   await act(async () =>
     root.render(
-      <TooltipProvider>
-        <ActivityPanel canvasId="c1" onClose={() => {}} />
-      </TooltipProvider>,
+      <Wrapper>
+        <TooltipProvider>
+          <ActivityPanel canvasId="c1" onClose={() => {}} />
+        </TooltipProvider>
+      </Wrapper>,
     ),
   )
 }
@@ -105,9 +107,55 @@ const frameOn = (canvasId: string, id: string) =>
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
+async function attach(name: string, oversized = false) {
+  const file = new File(['image'], name, { type: 'image/png' })
+  if (oversized) Object.defineProperty(file, 'size', { value: Number.MAX_SAFE_INTEGER })
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
 describe('the Agents tab composer', () => {
+  it('releases every preview on removal and unmount under StrictMode', async () => {
+    let id = 0
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:preview-${++id}`)
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    await render(StrictMode)
+    await attach('one.png')
+    await attach('two.png')
+    const first = container.querySelector<HTMLImageElement>('img[alt="one.png"]')!
+    act(() => first.parentElement!.querySelector('button')!.click())
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(first.src)
+    act(() => root.render(null))
+    expect(revoke.mock.calls.map(([url]) => url)).toEqual(create.mock.results.map((result) => result.value))
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows each replacement attachment error for five seconds', async () => {
+    await render(StrictMode)
+    vi.useFakeTimers()
+    await attach('one.png', true)
+    expect(container.textContent).toContain('one.png')
+    act(() => {
+      vi.advanceTimersByTime(4000)
+    })
+    await attach('two.png', true)
+    act(() => {
+      vi.advanceTimersByTime(4999)
+    })
+    expect(container.textContent).toContain('two.png')
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(container.textContent).not.toContain('two.png')
+  })
+
   it('is docked in the tasks tab with its send button', async () => {
     await render()
     const send = Array.from(container.querySelectorAll('button')).find((b) => b.getAttribute('aria-label') === 'Send')

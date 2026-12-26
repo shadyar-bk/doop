@@ -682,6 +682,10 @@ function carryAdoptedTokens(canvasId: string, components: string[], actor: Actor
 
 /* ------------------------------------------------------------------ */
 
+function isStaleStream(command: SettleStreamCommand | CloseStreamCommand): boolean {
+  return command.current?.() === false
+}
+
 /** The local host: each command's handler, the server's own actions. What a command answers
  *  is whatever its handler returns (`CanvasWriteResults`), so the two cannot drift apart. */
 const local = {
@@ -748,14 +752,15 @@ const local = {
   },
   'write-frame': (canvasId, command) => saveLocally(canvasId, command),
   'append-frame-html': (canvasId, command) => appendLocally(canvasId, command),
-  'settle-stream': (_canvasId, command) =>
-    command.current && !command.current()
-      ? false
-      : settleWithWorker(command, () =>
-          command.current && !command.current() ? false : actions.settleStream(command.frameId, command.lastActivity),
-        ),
+  'settle-stream': (_canvasId, command) => {
+    if (isStaleStream(command)) return false
+    return settleWithWorker(command, () => {
+      if (isStaleStream(command)) return false
+      return actions.settleStream(command.frameId, command.lastActivity)
+    })
+  },
   'close-stream': (_canvasId, command) =>
-    command.current && !command.current() ? false : actions.closeStream(command.frameId, command.lastActivity),
+    isStaleStream(command) ? false : actions.closeStream(command.frameId, command.lastActivity),
   /* the tokens are read in the same step as the write, so no other write can come between */
   'create-tokens': (canvasId, command) =>
     withTokenRestyles(canvasId, { ...command, by: command.actor.name }, (prepared) => {
@@ -872,7 +877,7 @@ export function runCanvasWrite<const C extends CanvasWrite>(
     const revisions = store.revisionsGate(canvasId)
     if (revisions) return revisions.then(() => runCanvasWrite(canvasId, command))
     // A new stream can reuse the old timestamp while a revision read is pending.
-    if ((command.type === 'settle-stream' || command.type === 'close-stream') && command.current && !command.current())
+    if ((command.type === 'settle-stream' || command.type === 'close-stream') && isStaleStream(command))
       return Promise.resolve(false as CanvasWriteResult<C>)
     /* made on an actor by the operation still running: its actor is followed and seeded once
        that commits, and written from then on, never here */

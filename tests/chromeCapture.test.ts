@@ -65,8 +65,8 @@ function startCapture(
   })
   captureWindow.__doopCapture!('page', 'innerHeight' in viewport ? 'data:image/png;base64,test' : undefined)
   const status = toolbar!.querySelector('span')!
-  const cleanup = () => captureWindow.__doopCaptureCleanup!()
-  return { status, writeText, cleanup }
+  const cleanup = captureWindow.__doopCaptureCleanup!
+  return { status, writeText, cleanup, captureWindow }
 }
 
 function capture(...args: Parameters<typeof startCapture>) {
@@ -77,6 +77,28 @@ function capture(...args: Parameters<typeof startCapture>) {
 }
 
 describe('Chrome capture script', () => {
+  it.each(['Close', 'Escape'])('releases the capture after %s and repeated cleanup', (action) => {
+    const { status, cleanup, captureWindow } = startCapture('<p>Page</p>')
+    if (action === 'Close') (status.getRootNode() as ShadowRoot).querySelector<HTMLButtonElement>('.close')!.click()
+    else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(status.isConnected).toBe(false)
+    expect(captureWindow.__doopCaptureCleanup).toBeUndefined()
+    cleanup()
+    expect(captureWindow.__doopCaptureCleanup).toBeUndefined()
+  })
+
+  it('keeps a replacement capture active after stale cleanup', () => {
+    const { status, cleanup, captureWindow } = startCapture('<p>Page</p>')
+    captureWindow.__doopCapture!('page')
+    const replacement = captureWindow.__doopCaptureCleanup!
+    expect(status.isConnected).toBe(false)
+    expect(replacement).not.toBe(cleanup)
+    cleanup()
+    expect(captureWindow.__doopCaptureCleanup).toBe(replacement)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(captureWindow.__doopCaptureCleanup).toBeUndefined()
+  })
+
   it.each([false, true])('restores the scroll position after a full-page scan (cancelled: %s)', async (cancel) => {
     vi.useFakeTimers()
     vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)

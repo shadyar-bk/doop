@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import express from 'express'
 import { z } from 'zod'
 import {
+  GEMINI_CLOUD_JOB_BYTES,
   GEMINI_CLOUD_TIMEOUT_MS,
   geminiCloudJobSchema,
   httpOrigin,
@@ -150,7 +151,7 @@ export function createGeminiCloudWorker(options: { token: string; origin: string
     }
     next()
   })
-  app.use(express.json({ limit: '2mb' }))
+  app.use(express.json({ limit: GEMINI_CLOUD_JOB_BYTES }))
   app.post('/runs', (req, res) => {
     const parsed = geminiCloudJobSchema.safeParse(req.body)
     if (!parsed.success) {

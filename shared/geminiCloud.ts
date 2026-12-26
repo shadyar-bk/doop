@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+export const GEMINI_CLOUD_JOB_BYTES = 2 * 1024 * 1024
 export const GEMINI_CLOUD_TIMEOUT_MS = 30 * 60_000
 
 export const geminiCloudJobSchema = z.object({
