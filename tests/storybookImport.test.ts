@@ -83,7 +83,8 @@ vi.mock('../server/assets.ts', async (importOriginal) => ({
 import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
 import * as propagation from '../server/propagation.ts'
-import { findComponent } from '../server/componentActions.ts'
+import * as componentTools from '../server/componentTools.ts'
+import { deleteComponent, findComponent, updateComponent } from '../server/componentActions.ts'
 import type { ComponentCapture } from '../shared/storybookAcquire.ts'
 
 let OWNER = ''
@@ -207,6 +208,65 @@ describe('importing a Storybook from captures', () => {
     const source = [...sources.values()][0]!
     expect(source.url).toBe('http://localhost:6006/')
     expect(source.tokens).toEqual(expect.arrayContaining(['--primary', '--border']))
+  })
+
+  it.each([
+    ['css', 'upload'],
+    ['description', 'upload'],
+    ['deletion', 'upload'],
+    ['css', 'write'],
+    ['description', 'write'],
+  ])('respects manual changes during Storybook sync (%s, %s)', async (field, stage) => {
+    const canvas = store.createCanvas('Kit', OWNER)
+    const sync = async (story: ComponentCapture) => {
+      const response = await call('import_storybook', {
+        canvas_id: canvas.id,
+        url: 'http://localhost:6006/',
+        captures: [story],
+      })
+      return response.data.result.components[0]
+    }
+    const { componentId } = await sync(capture())
+    const component = () => findComponent(canvas.id, componentId)!
+    const rev = component().rev
+    const changed = capture()
+    changed.base.rules = changed.base.rules.map((rule) => rule.replace('8px 14px', '10px 16px'))
+
+    const edit = () => {
+      const actor = { name: 'Ada', kind: 'user', color: '#000' } as const
+      if (field === 'deletion') return deleteComponent(canvas.id, componentId, actor)
+      const patch = field === 'css' ? { css: '.btn { color: tomato }' } : { description: 'tomato' }
+      return updateComponent(canvas.id, componentId, patch, actor)
+    }
+    if (stage === 'upload') {
+      assetUpload.mockImplementationOnce(async () => {
+        edit()
+        return { id: 'pic2', ext: 'png', mime: 'image/png', size: 3 }
+      })
+    }
+    const write = componentTools.runComponentTool
+    const pending = vi.spyOn(componentTools, 'runComponentTool').mockImplementation(async (name, input, context) => {
+      if (stage === 'write' && name === 'update_component') edit()
+      return write(name, input, context)
+    })
+    try {
+      const result = await sync(changed)
+      expect(result.outcome).toBe('failed')
+      expect(result.notes.join(' ')).toContain('someone changed it')
+    } finally {
+      pending.mockRestore()
+    }
+
+    if (field === 'deletion') {
+      expect(findComponent(canvas.id, 'Button')).toBeUndefined()
+      expect(canvas.components).toHaveLength(1)
+      return
+    }
+    expect(component().rev).toBe(field === 'description' ? rev : rev + 1)
+    expect((await sync(capture())).outcome).toBe('unchanged')
+    expect(field === 'css' ? component().rawCss : component().description).toContain('tomato')
+    expect(await sync(changed)).toMatchObject({ componentId, outcome: 'updated' })
+    expect(component().rawCss).toContain('10px 16px')
   })
 
   it('syncs: unchanged is left alone, a changed theme updates its tokens and the component', async () => {
