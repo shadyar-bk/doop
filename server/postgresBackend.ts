@@ -160,10 +160,9 @@ async function writeFrameRow(f: Frame, mustLand: boolean, saves: FrameSaves): Pr
   row.html = resting.html
   await saveRow(row, outline)
   if (outline && f.updatedAt === row.updatedAt) keepOutline(f, outline)
-  /* a save made while this one was in flight keeps the frame dirty */
-  saves.stored(generation)
   if (standing) await syncAssetRefs(f, assetsNamed(f.canvasId, standing).size ? standing.view : '')
   else if (html !== undefined) await syncAssetRefs(f, html)
+  saves.stored(generation)
 }
 
 /** The map of a frame held as its references, when those are what its row stores: every
