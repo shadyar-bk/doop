@@ -227,6 +227,29 @@ it('answers get_canvas and the component lists again after a restart without rea
   }
 })
 
+it('returns image links without loading documents and reads only the selected PDF pages', async () => {
+  const { withArgsCanvases } = await import('../server/toolLoads.ts')
+  const { onHome, onSecond, main } = await bootedPages('Exports')
+  const loaded = () => [onHome, onSecond, main].map((frame) => htmlLoaded(store.getFrame(frame.id)!))
+  const input = { frame_id: onHome.id }
+  await withArgsCanvases(input, () => expect(loaded()).toEqual([false, false, false]), 'export_frame')
+  await withArgsCanvases(
+    { ...input, selector: 'p' },
+    () => expect(loaded()).toEqual([false, false, false]),
+    'export_layer',
+  )
+  await withArgsCanvases(
+    { ...input, element_id: 'abc123' },
+    () => expect(loaded()).toEqual([true, false, false]),
+    'export_layer',
+  )
+  await withArgsCanvases(
+    { ...input, format: 'pdf', frame_ids: [onSecond.id] },
+    () => expect(loaded()).toEqual([true, true, false]),
+    'export_frame',
+  )
+})
+
 it('reads the component mains for a frame write, and the whole canvas to delete a frame', async () => {
   const { withArgsCanvases } = await import('../server/toolLoads.ts')
   const { onHome, onSecond, main } = await bootedPages('Tool scopes')
