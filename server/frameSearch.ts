@@ -25,6 +25,10 @@ const MAX_MATCH_CHARS = 120
 const CONTEXT_CHARS = 40
 /** what one search may spend matching, over all its frames */
 const MATCH_BUDGET_MS = 250
+const timedOut = () => ({
+  ok: false as const,
+  error: `the search was stopped: it took more than ${MATCH_BUDGET_MS} ms to match. Make the pattern simpler, or search one page with page_id.`,
+})
 
 export interface SearchedFrame {
   id: string
@@ -104,14 +108,13 @@ export function searchFrameHtml(
   for (const frame of frames) {
     const found: number[] = []
     Object.assign(sandbox, { text: frame.html, found })
+    const timeout = Math.ceil(deadline - performance.now())
+    if (timeout <= 0) return timedOut()
     let count: number
     try {
-      count = MATCHER.runInContext(sandbox, { timeout: Math.max(1, Math.ceil(deadline - performance.now())) })
+      count = MATCHER.runInContext(sandbox, { timeout })
     } catch {
-      return {
-        ok: false,
-        error: `the search was stopped: it took more than ${MATCH_BUDGET_MS} ms to match. Make the pattern simpler, or search one page with page_id.`,
-      }
+      return timedOut()
     }
     if (!count) continue
     result.matched++
