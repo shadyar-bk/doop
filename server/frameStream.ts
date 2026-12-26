@@ -28,13 +28,21 @@ export function appendWithWorker(
   const { chunk, actor, start, done } = command
   const canvas = store.getCanvas(frame.canvasId)
   if (!canvas || !isLarge(canvas, frame, [chunk])) return here()
-  const step: StreamStep = { kind: 'chunk', actor, chunk, start, done, refuseUnclosed: actor.kind === 'agent' }
+  const step: StreamStep = {
+    kind: 'chunk',
+    actor,
+    chunk,
+    start,
+    done,
+    streamId: command.streamId,
+    refuseUnclosed: actor.kind === 'agent',
+  }
   return onWorker<AppendFrameHtmlResult>(frame, step, {
     filed: (written) => ({ ok: true, frame: written }),
     refused,
     gone: () => ({ ok: false, missing: true }),
   }).catch((error: unknown) => {
-    chunkComesAgain(frame.id, error)
+    chunkComesAgain(frame.id, error, actor, command.streamId)
     throw error
   })
 }
@@ -45,16 +53,32 @@ export function settleWithWorker(command: SettleStreamCommand, here: () => boole
   const canvas = frame && store.getCanvas(frame.canvasId)
   const stream = memoryStreams.stream(command.frameId)
   if (!canvas || !isIdleStream(stream, command.lastActivity) || !isLarge(canvas, frame, [])) return here()
-  return onWorker(frame, { kind: 'settle', actor: stream.actor }, { filed: () => true, refused: here, gone: here })
+  // A retry takes a fresh document, but must never retarget the original expiry.
+  const stillIdle = () => memoryStreams.stream(frame.id) === stream && isIdleStream(stream, command.lastActivity)
+  return onWorker(
+    frame,
+    { kind: 'settle', actor: stream.actor },
+    {
+      filed: () => true,
+      refused: here,
+      gone: () => stillIdle() && here(),
+      stillIdle,
+    },
+  )
 }
 
 interface Answers<Result> {
+  stillIdle?: () => boolean
   filed: (frame: Frame) => Result
   refused: (inline: InlineChunk) => Result
   gone: () => Result
 }
 
-function onWorker<Result>(frame: Frame, step: StreamStep, { filed, refused, gone }: Answers<Result>): Promise<Result> {
+function onWorker<Result>(
+  frame: Frame,
+  step: StreamStep,
+  { filed, refused, gone, stillIdle }: Answers<Result>,
+): Promise<Result> {
   const { id: frameId, canvasId } = frame
   return changeFrames<'streamFrame', Result>({
     canvasId,
@@ -69,6 +93,7 @@ function onWorker<Result>(frame: Frame, step: StreamStep, { filed, refused, gone
     commit({ taken }) {
       if (!taken) throw new Error('A step of a stream was committed before it was complete')
       if (!taken.ok) return refused(taken.inline)
+      if (stillIdle && !stillIdle()) return gone()
       const written = commitStreamStep(frameId, step, taken)
       return written ? filed(written) : gone()
     },

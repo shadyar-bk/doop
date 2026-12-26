@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ComponentDef } from '../shared/components.ts'
 import type { CustomFont } from '../shared/fonts.ts'
@@ -12,7 +15,7 @@ import { ActorComponentStore } from '../actors/actorComponentStore.ts'
 import { ActorDefinitions } from '../actors/actorDefinitions.ts'
 import { ActorStreamStore } from '../actors/actorStreamStore.ts'
 import { ActorTokenStore } from '../actors/actorTokenStore.ts'
-import { actorDatabase, sqliteUnavailable } from './actorSqlite.ts'
+import { actorDatabase, openActorDatabase, sqliteUnavailable } from './actorSqlite.ts'
 
 /* the recorded versions design history would read (persist.getFrameVersion), by id */
 const VERSIONS = vi.hoisted(() => new Map<string, { html: string; width: number; height: number; savedBy: string }>())
@@ -57,7 +60,7 @@ const { runCanvasWrite } = await import('../server/canvasWrites.ts')
 const { createComponentFromHtml } = await import('../server/componentActions.ts')
 const { describeInlineData } = await import('../server/inlineData.ts')
 const { restingHtml } = await import('../server/frameRest.ts')
-const { dryRunSettingsFor } = await import('../server/actorDryRun.ts')
+const { browserEditSettingsFor, dryRunSettingsFor, dryRunOf } = await import('../server/actorDryRun.ts')
 const { checkStreamCommand, runStreamCommand } = await import('../shared/streamCommands.ts')
 const { InvalidCommandError } = await import('../shared/frameCommands.ts')
 const { runTokenCommand } = await import('../shared/tokenCommands.ts')
@@ -503,6 +506,50 @@ describe.skipIf(!!sqliteUnavailable)('a stream command run by the server and as 
     expect(closed).toMatchObject({ ok: true, applied: true, writes: 0, stream: null })
     expect(closed.ok && closed.frame).toBeUndefined()
     db.exec('ROLLBACK')
+  })
+
+  it('checks the account and attempt after reopening SQLite', () => {
+    const frame = actions.createFrame(canvas.id, { name: 'Accounts', html: '' }, human)!
+    const dir = mkdtempSync(join(tmpdir(), 'doop-stream-'))
+    const file = join(dir, 'actor.sqlite')
+    let db = actorDatabase(file)
+    try {
+      insertFrameRow(db, { ...frameRowOf(frame), html: frame.html })
+      const send = (agentKey: string, streamId: string, start = false) => {
+        const command = dryRunOf(
+          {
+            type: 'append-frame-html',
+            frameId: frame.id,
+            actor: { ...agent, agentKey },
+            streamId,
+            start,
+            done: !start,
+            chunk: start ? streamId : 'Last',
+            inline: 'mcp',
+          },
+          {},
+        )
+        if (command?.type !== 'append-frame-html') throw new Error('missing append command')
+        return runStreamCommand(new ActorStreamStore(db, canvas.id, browserEditSettingsFor(canvas)), command)
+      }
+      expect(send('one', 'first', true).ok).toBe(true)
+      expect(send('one', 'second', true).ok).toBe(true)
+      const before = dump(db)
+      db.close()
+      db = openActorDatabase(file)
+      expect(() => send('two', 'second')).toThrow(/another writer/)
+      expect(() => send('one', 'first')).toThrow(/restarted/)
+      expect(dump(db)).toEqual(before)
+      expect(send('one', 'second').ok).toBe(true)
+      const closed = dump(db)
+      db.close()
+      db = openActorDatabase(file)
+      expect(() => send('one', 'second')).toThrow(/ended/)
+      expect(dump(db)).toEqual(closed)
+    } finally {
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('refuses a command not of its shape before anything runs', () => {
