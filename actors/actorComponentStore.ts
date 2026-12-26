@@ -9,6 +9,7 @@ import {
   type IdSource,
 } from '../shared/componentCommands.ts'
 import { isDeleted, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
+import type { DesignToken } from '../shared/designTokens.ts'
 import { FRAME_ID_ALPHABET, randomId } from '../shared/elementId.ts'
 import { applyWrite, runFrameCommand, type FrameCommandOutcome, type NewFrameFields } from '../shared/frameCommands.ts'
 import type { FrameFields } from '../shared/frameFields.ts'
@@ -118,6 +119,10 @@ export class ActorComponentStore extends ActorCommandStore implements ComponentC
 
   frameIds(): readonly string[] {
     return this.stackedFrameIds()
+  }
+
+  tokens(): readonly DesignToken[] {
+    return this.supplies().tokens
   }
 
   /**

@@ -119,6 +119,36 @@ function takeFeedbackForNow(
   return claimFeedback(canvasId, agent, false, payer, runner)
 }
 
+/* Keep only recent poll receipts, including empty polls. The feedback itself stays
+   in the task log. Eviction or restart must never masquerade as a confirmed replay. */
+interface Receipt {
+  count: number
+}
+const receipts = new Map<string, Receipt>()
+const claimedWith = new WeakMap<TaskFeedback, Receipt>()
+
+export const pollFeedback = onTasks(
+  (canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>, claimId: string, retry = false) => {
+    const key = JSON.stringify([canvasId, agentKeyOf(agent), claimId])
+    const original = receipts.get(key)
+    if (original) {
+      const feedback = feedbackNow(canvasId).filter(
+        (f) => claimedWith.get(f) === original && f.deliveredAt != null && f.failedAt == null && f.completedAt == null,
+      )
+      if (feedback.length !== original.count) throw new Error('The original feedback assignment is no longer available')
+      return { feedback, replayed: true }
+    }
+    /* Recovery must never claim work that arrived after the original poll. */
+    if (retry) return { feedback: [], replayed: false }
+    const feedback = takeFeedbackForNow(canvasId, agent)
+    const receipt = { count: feedback.length }
+    for (const item of feedback) claimedWith.set(item, receipt)
+    receipts.set(key, receipt)
+    if (receipts.size > 1024) receipts.delete(receipts.keys().next().value!)
+    return { feedback, replayed: false }
+  },
+)
+
 /** takeFeedbackFor for a resident run: the claim is marked in-process, which
  *  is what restart recovery fails as interrupted. */
 function takeResidentFeedbackForNow(
@@ -188,6 +218,7 @@ function retryTaskFeedbackNow(canvasId: string, feedbackId: string, by: string):
   if (!feedback) return undefined
   if (!feedback.failedAt) return feedback
   edit(feedback)
+  claimedWith.delete(feedback)
   delete feedback.deliveredAt
   delete feedback.claimedBy
   delete feedback.completedAt

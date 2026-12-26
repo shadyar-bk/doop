@@ -2,7 +2,7 @@ import { newInlineData } from './inlineData.ts'
 import { DependencyIndex } from './dependencyIndex.ts'
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { refuseUnclosedTemplate, refuseUnclosedUses, WriteRefusedError } from './writeRefusal.ts'
-import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
+import { carriedStyleEdits, sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
 import {
   alignParts,
   attrOf,
@@ -59,6 +59,7 @@ import { InvalidCommandError, isRecord, type FrameFields, type NewFrameFields } 
 import { blankComponent, bumpRevision, contextFor, withinRevision, type FrameWriteStore } from './framePipeline.ts'
 import type { Frame } from './types.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
+import { pageColorTokens, type DesignToken } from './designTokens.ts'
 import { slotsAsEdited } from './slotKeys.ts'
 import { pushAll } from './pushAll.ts'
 
@@ -128,6 +129,8 @@ export interface ComponentCommandStore extends FrameWriteStore {
   readonly agent?: boolean
   /** a frame of this canvas (its fields), or undefined when the canvas has no such frame */
   frame(frameId: string): FrameFields | undefined
+  /** the canvas's design tokens, as they stand now */
+  tokens(): readonly DesignToken[]
   /** a frame's HTML as memory holds it (instances written out, a reference that cannot be
    *  rendered a placeholder) */
   readHtml(frameId: string): string | undefined
@@ -654,16 +657,29 @@ function locate(html: string, element: string) {
 /** The room a main's frame leaves around the component on every side. */
 const MAIN_PADDING = 24
 
-function mainFrameDoc(def: ComponentDef, root: string, rawCss: string): string {
+/** What every frame is asked to start with (“Always reset” in server/guide.ts), so what a
+ *  component's CSS takes for granted where it is used holds in its main's frame too. */
+const MAIN_RESET = '* { margin: 0; box-sizing: border-box; }'
+
+/**
+ * The document of a main's own frame: a frame like the ones its instances sit in, so the main
+ * looks like an instance with default props. It starts with the reset, kept apart from the
+ * component's CSS, and takes the canvas's page colors from its tokens (`pageColorTokens`).
+ * A canvas with no background token gives it none: the frame stays unfilled, as it was.
+ */
+function mainFrameDoc(def: ComponentDef, root: string, rawCss: string, tokens: readonly DesignToken[]): string {
+  const { background, text } = pageColorTokens(tokens)
+  const page = `background:${background ? `var(${background})` : 'transparent'}${text ? `;color:var(${text})` : ''}`
   return `<!doctype html>
 <html>
 <head>
 ${def.head.join('\n')}
+<style ${DOOP_ATTR.mainReset}>${MAIN_RESET}</style>
 <style ${DOOP_ATTR.componentSource}="${def.id}">
 ${rawCss}
 </style>
 </head>
-<body style="margin:0;padding:${MAIN_PADDING}px;background:transparent">
+<body style="margin:0;padding:${MAIN_PADDING}px;${page}">
 ${tableScaffold(root)(root)}
 </body>
 </html>`
@@ -847,7 +863,7 @@ export function writeNewMain(
       html: '',
     })
     if (!frame) fail('canvas not found')
-    return store.writeFrame(frame.id, { html: mainFrameDoc(def, root, rawCss) }) ?? frame
+    return store.writeFrame(frame.id, { html: mainFrameDoc(def, root, rawCss, store.tokens()) }) ?? frame
   })
 }
 
@@ -918,7 +934,7 @@ function nextHtml(def: ComponentDef, input: UpdateInput): string | undefined {
           : 'find text is not in the template — read it with get_component. find + replace works on the template markup only; CSS is replaced whole through css',
       )
     if (count > 1) fail(`find text occurs ${count} times — include more context so it matches once`)
-    const html = def.template.replace(input.find, input.replace ?? '')
+    const html = def.template.replace(input.find, () => input.replace ?? '')
     if (newInlineData(html, def.template).length) fail('A replacement cannot add base64 data. Use an asset URL.')
     return slotsAsEdited(html, def.template)
   }
@@ -978,7 +994,11 @@ export function updateComponentIn(store: ComponentCommandStore, ref: string, inp
   store.saveComponent(meta)
 
   if (root) {
-    const write = () => writeMain(store, meta, root, input.css, input.head ? def.head : undefined)
+    const replaced = {
+      head: input.head ? def.head : undefined,
+      css: input.css === undefined ? undefined : def.rawCss,
+    }
+    const write = () => writeMain(store, meta, root, input.css, replaced)
     /* the props above opened a revision: the main's write is the rest of it, not another */
     if (propsChanged) withinRevision(store.canvasId, def.id, write)
     else write()
@@ -1053,15 +1073,14 @@ function writeMain(
   def: ComponentDef,
   root: Element,
   css: string | undefined,
-  replacedHead?: string[],
+  replaced: Pick<UpdateInput, 'css' | 'head'> = {},
 ) {
   const frameHtml = def.mainFrameId && store.frame(def.mainFrameId) ? store.readHtml(def.mainFrameId) : undefined
   const rendered = serializeOuter(root)
+  const doc = frameHtml === undefined ? undefined : parseHtml(frameHtml, { sourceCodeLocationInfo: true })
   const located =
-    frameHtml === undefined
-      ? undefined
-      : findMarked(frameHtml, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
-  if (frameHtml === undefined || !located || !def.mainFrameId) {
+    doc && findMarked(doc, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
+  if (frameHtml === undefined || !doc || !located || !def.mainFrameId) {
     writeNewMain(store, def, rendered, css ?? def.rawCss)
     return
   }
@@ -1077,9 +1096,12 @@ function writeMain(
         `the main of “${def.name}” sits inside a <${parent}>, which cannot hold a <${leadingTagOf(rendered)}>: keep a root a <${parent}> can hold (it is a <${located.el.tagName}> now), or move the main out of the table first`,
       )
   }
-  let html = splice(frameHtml, [{ start: located.start, end: located.end, text }])
+  const edits = [{ start: located.start, end: located.end, text }]
+  if (css !== undefined && frameHtml.includes(DOOP_ATTR.carried))
+    edits.push(...carriedStyleEdits(doc, located, replaced.css ?? '', css))
+  let html = splice(frameHtml, edits)
   if (css !== undefined) html = withSourceCss(html, def.id, css)
-  if (replacedHead) html = withHeadTags(html, replacedHead, def.head)
+  if (replaced.head) html = withHeadTags(html, replaced.head, def.head)
   store.writeFrame(def.mainFrameId, { html })
 }
 

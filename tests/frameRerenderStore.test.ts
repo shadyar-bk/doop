@@ -63,3 +63,16 @@ describe('a frame rendered again by the server', () => {
     expect(held().rendered).toBeUndefined()
   })
 })
+
+it('reuses omitted HTML by frame id only on the same canvas', () => {
+  const { canvas, setCanvas } = useStore.getState()
+  const meta = { ...frame(), html: undefined }
+  setCanvas({
+    ...canvas!,
+    frames: [{ ...meta, id: 'new' }, meta, frame({ id: 'inline', html: '<p>sent</p>' })],
+  })
+  const html = () => Object.fromEntries(useStore.getState().canvas!.frames.map((f) => [f.id, f.html]))
+  expect(html()).toEqual({ new: '', f1: '<p>old rendering</p>', inline: '<p>sent</p>' })
+  setCanvas({ ...canvas!, id: 'c2', frames: [{ ...meta, canvasId: 'c2' }] })
+  expect(held().html).toBe('')
+})

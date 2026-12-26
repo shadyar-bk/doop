@@ -181,6 +181,8 @@ only run in the player):
   below it; close-outside is already on and the backdrop off). Each menu item then uses
   swap-overlay:<frameId> (another menu or panel in its place), overlay:<frameId> (e.g. a centred
   modal, which keeps its backdrop), navigate:<frameId> or close-overlay.
+- For a rounded menu, leave html and body transparent. Put the fill and shadow on the menu
+  and the hover tint on each item. A body:hover background colors the entire rectangular frame.
 - Escape in the player closes an open overlay, else runs the screen's key:Escape, else exits. A
   screen's own script that handles Escape (a combobox or date picker closing on it) should call
   event.preventDefault(): the player then leaves that key press alone.
@@ -449,10 +451,13 @@ and fix real issues before moving on:
   that is not a <doop-use>? A hex, font or size that a token already names? Make the component
   or use the token.
 
-For Fit and overlaps, inspect_frame measures what the eye estimates: its \`problems\` list
-content past the frame's edge, text cut off by its box and text or controls on top of each
-other, with each element's selector and box. Pass selectors to read exact boxes and computed
+For Fit and overlaps, inspect_frame reports content past the frame's edge, text cut off
+by its box, children overflowing their containers and text or controls on top of each
+other. Each problem includes a selector and box. For \`overflow\`, \`other\` identifies the
+container when it differs from the element itself. Pass selectors to read exact boxes and computed
 styles of the elements you are fixing. Judge its findings against the screenshot.
+To check many frames in one call, pass frame_ids, or canvas_id (with page_id for one page):
+it returns only frames with problems. Pass next_after as after to continue.
 
 Prefer targeted fixes over rewrites. Never delete and restart a mostly-good frame — the
 humans watching lose work they may have been reacting to.
@@ -480,6 +485,9 @@ Viewers watch designs assemble live. Stream with append_frame_html:
 - For small tweaks (copy, a color, one element's spacing) use edit_frame_html — an exact
   find/replace that morphs into the rendered frame in place, with no re-render. Resending
   a whole document via set_frame_html is for genuine redesigns.
+- Before replacing a design, read get_frame and preserve edits made since your last read.
+  Pass its updatedAt as expected_updated_at to set_frame_html or the start=true chunk
+  of append_frame_html. If the frame changed, read again and adapt the design before retrying.
 - Every replace and stream files the design it overwrote in the frame's version history.
   list_frame_versions shows the earlier states; restore_frame_version brings one back (HTML
   and size). Reach for it when a human asks for the previous version, or when your own

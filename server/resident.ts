@@ -207,6 +207,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      account was disconnected, or before metering tightened — and it must
      fail visibly with a fix, not crash on a key that was never meant to pay. */
   const actor = actions.resolveActor({ name: role.name, kind: 'agent' })
+  const claim = Symbol()
   if (!model.userId && RESIDENT_TASK_LIMIT <= 0) {
     const reason =
       'The Doop Agent needs a connected account — connect your ChatGPT subscription or an OpenAI, OpenRouter, Gemini, DeepSeek, Kimi or Claude API key in Settings, then retry.'
@@ -214,8 +215,8 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       await actions.failTaskFeedback(canvasId, f.id, reason)
     for (const c of actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter))
       actions.failComment(c.id, reason)
-    for (const c of await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter))
-      await actions.failCard(canvasId, c.id, reason)
+    for (const c of await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter, claim))
+      await actions.failCard(canvasId, c.id, reason, claim)
     stalled.add(key)
     return 'no-model'
   }
@@ -224,7 +225,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      shows up in presence. */
   const claimed = await actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter)
   const comments = actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter)
-  const allCards = await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter)
+  const allCards = await actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter, claim)
   if (claimed.length === 0 && comments.length === 0 && allCards.length === 0) {
     /* nothing actually claimable for this payer — do not re-pick them */
     stalled.add(key)
@@ -237,7 +238,9 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   /* latched: Retry clears a stopped card's failure on this same object, and
      the old run, still letting go, must not take the retried card for its own */
   let stopped = false
-  const canceled = () => (stopped ||= cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt))
+  const canceled = () =>
+    (stopped ||=
+      cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt || !actions.ownsCard(card, claim)))
 
   /* presence otherwise only refreshes on tool activity, and the sweep's TTL
      is shorter than a big generation turn */
@@ -771,7 +774,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
         /* the agent's answer in the Agents tab's chat, beside the prompt */
         await actions.recordWorkReply(
           canvasId,
-          { cardIds: cards.map((c) => c.id), feedbackIds: claimed.map((f) => f.id) },
+          { claim, cardIds: cards.map((c) => c.id), feedbackIds: claimed.map((f) => f.id) },
           summary,
           model.label,
         )
@@ -782,7 +785,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       for (const f of claimed) await actions.completeTaskFeedback(canvasId, f.id)
       await settleComments(canvasId, comments, actor, { ok: true, summary }, runState)
       /* a card moves to the next agent in its pipeline, or finishes here */
-      for (const c of cards) await actions.advanceCard(canvasId, c.id, actor)
+      for (const c of cards) await actions.advanceCard(canvasId, c.id, actor, claim)
     } else {
       let reason: string
       if (staleAccount) {
@@ -811,7 +814,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       for (const f of claimed) await actions.failTaskFeedback(canvasId, f.id, reason)
       await settleComments(canvasId, comments, actor, { ok: false, reason }, runState)
       for (const c of cards) {
-        await actions.failCard(canvasId, c.id, reason)
+        await actions.failCard(canvasId, c.id, reason, claim)
       }
     }
   } finally {

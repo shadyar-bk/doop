@@ -21,6 +21,7 @@ vi.mock('../server/db/persist.ts', () => ({
 }))
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
+const authoredCss = await import('../server/authoredCss.ts')
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
 const { existingStyle, existingStyleBrief } = await import('../server/existingStyle.ts')
@@ -63,6 +64,25 @@ describe('the existing style of a canvas', () => {
       ]),
     )
     expect(style.fonts).toEqual([{ family: 'Inter', frames: 3 }])
+  })
+
+  it('reads colors and fonts together once per frame and refreshes both after an edit', () => {
+    const canvas = store.getCanvas(canvasWithPages(2))!
+    const frame = canvas.frames[0]!
+    frame.html = '<p style="color:#abc;font-family:Mono">First</p>'
+    const read = vi.spyOn(authoredCss, 'styleIn')
+    try {
+      const first = existingStyle(canvas)
+      expect(existingStyle(canvas)).toEqual(first)
+      expect(read.mock.calls.filter(([html]) => html === frame.html)).toHaveLength(1)
+      frame.html = '<p style="color:#def;font-family:SerifPro">Second</p>'
+      const next = existingStyle(canvas)!
+      expect(next.colors).toContainEqual({ value: '#ddeeff', frames: 1 })
+      expect(next.fonts).toContainEqual({ family: 'SerifPro', frames: 1 })
+      expect(read.mock.calls.filter(([html]) => html === frame.html)).toHaveLength(1)
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('reads no palette once the canvas has tokens', () => {

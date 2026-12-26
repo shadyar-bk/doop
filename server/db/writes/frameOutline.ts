@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql, type SQLWrapper } from 'drizzle-orm'
+import { and, eq, isNotNull, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { FrameOutline } from '../../storedText.ts'
 import { db } from '../index.ts'
 import { componentRefs, frames } from '../schema.ts'
@@ -26,10 +26,11 @@ export async function writeOutlined(
   writer: Pick<typeof db, 'execute'>,
   write: SQLWrapper,
   { placed }: FrameOutline,
+  related: SQL = sql``,
 ): Promise<void> {
   const counts = sql`${JSON.stringify(Object.fromEntries(placed))}::jsonb`
   await writer.execute(sql`
-    WITH saved AS ${write},
+    WITH saved AS ${write}, ${related}
     dropped AS (
       DELETE FROM ${componentRefs} USING saved
       WHERE ${componentRefs.frameId} = saved.id AND NOT jsonb_exists(${counts}, ${componentRefs.componentId})

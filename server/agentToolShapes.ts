@@ -1,5 +1,6 @@
+import { DEFAULT_MATCHES_PER_FRAME, MAX_MATCHES_PER_FRAME, MAX_SEARCH_CHARS } from './frameSearch.ts'
 import { z } from 'zod'
-import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS } from './renderLimits.ts'
+import { DEFAULT_CAPTURE_DELAY_MS, MAX_CAPTURE_DELAY_MS, MAX_INSPECTED_FRAMES } from './renderLimits.ts'
 import { keyed } from '../shared/schemaFields.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -253,6 +254,12 @@ export const TOOL_SHAPES = {
   set_frame_html: {
     frame_id: z.string(),
     html: z.string(),
+    expected_updated_at: z.iso
+      .datetime({ precision: 3 })
+      .optional()
+      .describe(
+        'Copy updatedAt from the frame you read. Required after the frame changes. Re-read and preserve newer edits on conflict.',
+      ),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
   },
   export_layer: {
@@ -316,12 +323,45 @@ export const TOOL_SHAPES = {
   list_posthog_pages: pagesInput.shape,
   get_page_insights: insightsInput.shape,
   inspect_frame: {
-    frame_id: z.string(),
+    frame_id: z.string().optional(),
     selectors: z
       .array(z.string())
       .max(20)
       .optional()
       .describe('CSS selectors to report on (up to 20 matches each) instead of the automatic outline'),
+    problems_only: z
+      .boolean()
+      .optional()
+      .describe('With frame_id: true leaves out the design summary and the automatic outline'),
+    frame_ids: z
+      .array(z.string())
+      .min(1)
+      .max(MAX_INSPECTED_FRAMES)
+      .optional()
+      .describe(
+        `Several frames to check instead of frame_id, at most ${MAX_INSPECTED_FRAMES}: answers only the frames with problems, and totals`,
+      ),
+    page_id: pageId("With canvas_id: only this page's frames"),
+    after: z.string().optional().describe('With canvas_id: start after this frame, the next_after of the call before'),
+  },
+  search_frames: {
+    query: z.string().min(1).max(MAX_SEARCH_CHARS).optional().describe('Text to find, case ignored'),
+    pattern: z
+      .string()
+      .min(1)
+      .max(MAX_SEARCH_CHARS)
+      .optional()
+      .describe(
+        'A JavaScript regular expression to find instead of query, case ignored: "#[0-9a-f]{3,8}\\b" for hex colors, "font-size:\\s*\\d+px" for pixel font sizes',
+      ),
+    page_id: pageId("Only this page's frames"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_MATCHES_PER_FRAME)
+      .optional()
+      .describe(`Matches shown per frame, default ${DEFAULT_MATCHES_PER_FRAME}; count is the full number`),
   },
   edit_frame_html: {
     frame_id: z.string(),

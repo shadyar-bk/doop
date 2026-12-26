@@ -56,7 +56,8 @@ Doop Agent runs on **GPT, Claude, Gemini, DeepSeek, Kimi, Mistral or Qwen** mode
   style rules that every agent follows.
 - **Private by default** — invite collaborators by email or share a link that can view, comment
   or edit; agents inherit exactly their human's access.
-- **Self-host in one command** — `docker compose up`, or `bun run dev` with zero configuration
+- **Self-host** — [protect existing uploads before upgrading](docs/compose-upgrade.md).
+  For a fresh install use the Docker instructions below, or `bun run dev` with zero configuration
   (embedded Postgres, no external services required).
 
 ## Works with any agent
@@ -112,10 +113,18 @@ The built-in [Doop Agent](#the-doop-agent) runs once a user connects a model acc
 (or on the server's `ANTHROPIC_API_KEY` if you raise `RESIDENT_TASK_LIMIT`) — agents you connect
 yourself over MCP need no key.
 
-Or self-host the production build with Docker:
+Or self-host the production build with Docker. Compose keeps PostgreSQL in `doop-pg` and local uploads
+in `doop-data` at `/app/data`. Back up both volumes. Removing volumes with `down -v` deletes that data.
+
+> **Upgrading an existing installation?** [Protect your uploads first](docs/compose-upgrade.md).
+> Adding the mount can replace the old app container and erase the only copy of your images and fonts.
+
+For a new installation, generate the secret once, keep it in your secret manager and supply the same
+`BETTER_AUTH_SECRET` on every start.
 
 ```bash
-BETTER_AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d   # app + Postgres on :4400
+export BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:?Set your saved secret first}"
+docker compose up -d   # app + Postgres on :4400
 ```
 
 Production build without Docker: `bun run build && bun run start` (single server on :4400 serving
@@ -260,13 +269,18 @@ based on sibling positions can change when the HTML is restructured.
 
 ## Approve screens for development
 
-Select a frame and turn on **Development → Mark as approved** in the inspector,
-or right-click one or more frames and choose **Mark ready for dev**. A green badge
-appears above the screen and in Layers. Hover the toggle row or a badge to see
-who approved it and when. Turn the toggle off to move an approved screen back to draft.
+Choose **Review** beside **Comments** in the right panel. Its badge counts every
+frame in review across the canvas, including designs that changed after sign-off.
+When the panel is closed, use the checklist icon on the right. On a phone, look at the top right.
 
-Changing the HTML or frame dimensions switches an approved screen to **Needs review**;
-review it and turn **Mark as approved** on again. Moving, renaming, hiding, locking, or moving
+Filter by category, by a workspace status or by **Changed since approval**. Each
+option shows its count. Choose a frame to jump to it, or check one or more frames
+across pages and choose **Set status**. Shift-click checks a range. Press Esc in
+the list to close the panel. You can also set a frame’s status in the Inspector or
+from the context menu. Workspace approval permissions apply in all three places.
+
+Changing the HTML or dimensions of an approved or implemented frame sends it
+back to review. Moving, renaming, hiding, locking, or moving
 between pages keeps approval. Copies start as drafts. An approval checks the frame
 revision so a concurrent edit cannot accidentally be approved, and waits for live
 design streams to finish.

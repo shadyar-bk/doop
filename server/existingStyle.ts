@@ -25,9 +25,7 @@ export interface ExistingStyle {
 }
 
 /** How many frames name each value, most first. */
-function tally(perFrame: (readonly string[])[], limit: number): { value: string; frames: number }[] {
-  const counts = new Map<string, number>()
-  for (const values of perFrame) for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+function mostShared(counts: Map<string, number>, limit: number) {
   return [...counts]
     .map(([value, frames]) => ({ value, frames }))
     .sort((a, b) => b.frames - a.frames)
@@ -51,13 +49,24 @@ function shownStyles(defs: readonly ComponentDef[], frames: readonly Frame[]) {
       )
     return style
   }
-  return frames.map((frame) => {
-    const styles = [frameStyle(frame), ...[...placedIn(frame, defs).keys()].map(broughtBy)]
-    return {
-      colors: [...new Set(styles.flatMap(({ colors }) => colors))],
-      fonts: [...new Set(styles.flatMap(({ fonts }) => fonts))],
+  const colors = new Map<string, number>()
+  const fonts = new Map<string, number>()
+  for (const frame of frames) {
+    const own = frameStyle(frame)
+    const frameColors = new Set(own.colors)
+    const frameFonts = new Set(own.fonts)
+    for (const id of placedIn(frame, defs).keys()) {
+      const style = broughtBy(id)
+      for (const color of style.colors) frameColors.add(color)
+      for (const font of style.fonts) frameFonts.add(font)
     }
-  })
+    for (const color of frameColors) colors.set(color, (colors.get(color) ?? 0) + 1)
+    for (const font of frameFonts) fonts.set(font, (fonts.get(font) ?? 0) + 1)
+  }
+  return {
+    colors: mostShared(colors, MAX_COLORS),
+    fonts: mostShared(fonts, MAX_FONTS).map(({ value, frames }) => ({ family: value, frames })),
+  }
 }
 
 /** The established style of a canvas, or null when it has fewer than two of the user's frames. */
@@ -72,16 +81,7 @@ export function existingStyle(canvas: Canvas): ExistingStyle | null {
   if (frames.length < MIN_FRAMES) return null
   /* with tokens the palette is already named: nothing to read off the frames */
   if ((canvas.tokens ?? []).length) return { frames: frames.length, colors: [], fonts: [] }
-  const styles = shownStyles(canvas.components ?? [], frames)
-  const colors = tally(
-    styles.map((style) => style.colors),
-    MAX_COLORS,
-  )
-  const fonts = tally(
-    styles.map((style) => style.fonts),
-    MAX_FONTS,
-  ).map(({ value, frames }) => ({ family: value, frames }))
-  return { frames: frames.length, colors, fonts }
+  return { frames: frames.length, ...shownStyles(canvas.components ?? [], frames) }
 }
 
 /** What to do with it, in the words both get_canvas and the resident kickoff use. */

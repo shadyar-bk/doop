@@ -51,7 +51,13 @@ class GeminiCloudRuns {
 
   authorized(id: string, token: string): Run | undefined {
     const run = this.runs.get(id)
-    return run?.active && run.expiresAt > Date.now() && matchesSecret(token, run.token) ? run : undefined
+    return run?.active &&
+      !run.request.signal?.aborted &&
+      !run.request.isCanceled?.() &&
+      run.expiresAt > Date.now() &&
+      matchesSecret(token, run.token)
+      ? run
+      : undefined
   }
 
   async start(userId: string, worker: GeminiCloudWorker, request: LocalHarnessRequest) {
@@ -123,6 +129,7 @@ class GeminiCloudRuns {
     if (!run || !run.request.tools.some((tool) => tool.name === name)) throw new Error('Run or tool unavailable')
     const result = run.tail.then(async () => {
       if (!this.authorized(id, token) || !(await canExecute())) throw new Error('Run access revoked')
+      if (this.authorized(id, token) !== run) throw new Error('Run ended')
       return run.request.execute({ type: 'tool_use', id: randomUUID(), name, input })
     })
     run.tail = result.catch(() => {})

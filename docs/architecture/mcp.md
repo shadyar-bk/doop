@@ -10,10 +10,20 @@ its writes end up.
 
 ### Connecting
 
+After authentication, the SDK classifies the parsed POST body. Clients using 2026-07-28 can start
+with `server/discover` or a direct operation and supply client information on each request. Older clients
+keep the stateless JSON transport, including direct CLI calls without initialization. Both transports
+use the same ordered tool registrations and canvas-loading wrappers.
+
 Each HTTP request to `/mcp` builds a fresh server and discards it with the response. Doop remembers the
 client name by a hash of the credential and falls back to the registered OAuth application name.
 When Glassray is enabled, recent calls belong to one server instance. Each call identifies its
 own canvas directly or through a frame.
+
+For authenticated, unparameterized 2025 `tools/list` requests, the core server reuses the SDK-generated
+definitions by protocol revision and preview support. It retains at most six immutable results.
+Optional registrations, Glassray instrumentation and paginated requests use the full tool server.
+Every request still passes authentication, and tool calls always build their own handlers.
 
 The app's Connect AI dialog walks a person through each client:
 
@@ -169,7 +179,7 @@ find-and-replace edits. Agents see a component instance as a short `<doop-use>` 
 | `edit_frame_html`       | Exact find-and-replace that must match once                            | W    |
 | `update_frame`          | Renames, moves, resizes, rotates, locks, or moves it to another page   | W    |
 | `set_frame_approval`    | Marks a frame ready for dev, or back to draft                          | W    |
-| `inspect_frame`         | The rendered page's palette, fonts, element boxes and problems         | R    |
+| `inspect_frame`         | Inspect one frame in detail or check many for layout problems          | R    |
 | `get_frame_screenshot`  | JPEG of the current design, from the image cache while it is unchanged | R    |
 | `list_frame_versions`   | The frame's design history                                             | R    |
 | `restore_frame_version` | Puts an earlier version back                                           | W    |
