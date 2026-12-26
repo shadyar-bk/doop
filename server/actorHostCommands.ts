@@ -268,7 +268,7 @@ function streamRecord(
   actor: Actor,
 ): Omit<StreamRecord<Actor>, 'base'> {
   return {
-    actor,
+    actor: { ...actor, ...(stream.actor.streamId ? { streamId: stream.actor.streamId } : {}) },
     escaped: stream.escaped,
     lastActivity: stream.lastActivity,
     tail: stream.tail,

@@ -1386,6 +1386,19 @@ describe('streams into large frames', () => {
     expect(frame.html).toBe(html)
   })
 
+  it('does not retry an old ending on a replacement stream while the worker is busy', async () => {
+    const frame = screen()
+    const actor = { ...agent, agentKey: 'account' }
+    await append(frame, opening + filler, { actor, start: true })
+    let replacement
+    meanwhile(() => {
+      actions.appendFrameHtml(frame.id, '<p>Second</p>', actor, { start: true })
+      replacement = [frame.html, frame.updatedAt, structuredClone(actions.streamState(frame.id))]
+    })
+    await expect(append(frame, '<p>Late</p>', { actor, done: true })).rejects.toThrow(/restarted/)
+    expect([frame.html, frame.updatedAt, actions.streamState(frame.id)]).toEqual(replacement)
+  })
+
   it('takes a step again when a component changed while the worker had it', async () => {
     const frame = await streamed(`<doop-use component="${badge}"></doop-use>`)
     meanwhile(() => updateComponent(canvasId, badge, { html: '<b class="badge">Fresh</b>' }, user))
@@ -1427,6 +1440,33 @@ describe('streams into large frames', () => {
     await append(main, '</main></body></html>', { done: true })
     expect(store.getComponents(canvasId)[0]!.template).toContain('Streamed')
     await vi.waitFor(() => expect(store.getFrame(other.id)!.html).toContain('Streamed'))
+  })
+
+  it.each(['idle', 'restarted', 'active'])('expires only the original idle stream (%s)', async (mode) => {
+    const frame = screen()
+    const actor = { ...agent, agentKey: 'account' }
+    await append(frame, opening + filler, { actor, start: true })
+    const initial = actions.streamState(frame.id)!
+    let replacement
+    run.mockClear()
+    if (mode !== 'idle')
+      meanwhile(() => {
+        if (mode === 'restarted') {
+          actions.appendFrameHtml(frame.id, opening + '<p>Second</p>' + filler, actor, { start: true })
+          // Even an identical timestamp must not make a new attempt the target of the old expiry.
+          actions.streamState(frame.id)!.lastActivity = initial.lastActivity
+        } else {
+          initial.lastActivity += 1
+        }
+        replacement = [frame.html, frame.updatedAt, structuredClone(actions.streamState(frame.id))]
+      })
+    await settleIdleStreams(Date.now() + 60_000)
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ job: 'streamFrame', input: { step: { kind: 'settle' } } })
+    if (mode === 'idle') expect(actions.isFrameMidStream(frame.id)).toBe(false)
+    else {
+      if (mode === 'restarted') expect(run.mock.calls.length).toBeGreaterThan(1)
+      expect([frame.html, frame.updatedAt, actions.streamState(frame.id)]).toEqual(replacement)
+    }
   })
 
   it('settles one nobody sends to any more, and lets a chunk that comes meanwhile wait for it', async () => {
