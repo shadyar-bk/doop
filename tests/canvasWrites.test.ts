@@ -1455,6 +1455,32 @@ describe('settling idle streams', () => {
     return frame
   }
 
+  it('leaves a restarted stream open when its clock repeats during a revision wait', async () => {
+    const frame = actions.createFrame(canvasId, { name: 'clock' }, agent)!
+    vi.useFakeTimers({ toFake: ['Date'] })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const spy = vi.spyOn(store, 'revisionsGate')
+    try {
+      actions.appendFrameHtml(frame.id, '<p>old</p>', agent, { start: true })
+      spy.mockReturnValueOnce(gate)
+      const pass = settleIdleStreams(Date.now() + 60000)
+      expect(spy).toHaveBeenCalled()
+      actions.appendFrameHtml(frame.id, '<p>new</p>', agent, { start: true })
+      release()
+      await pass
+      expect(actions.isFrameMidStream(frame.id)).toBe(true)
+      expect(frame.html).toContain('new')
+    } finally {
+      release()
+      actions.appendFrameHtml(frame.id, '', agent, { done: true })
+      spy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('leaves open a stream that receives a chunk while an earlier one settles', async () => {
     const first = actions.createFrame(canvasId, { name: 'First' }, agent)!
     const second = actions.createFrame(canvasId, { name: 'Second' }, agent)!
