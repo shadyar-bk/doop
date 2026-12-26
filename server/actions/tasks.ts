@@ -175,7 +175,7 @@ function recordWorkReplyNow(
   if (!clean) return
   const reply = clean.length > MAX_REPLY_CHARS ? `${clean.slice(0, MAX_REPLY_CHARS - 1)}…` : clean
   for (const task of tasksNow(canvasId)) {
-    if (!work.cardIds.includes(task.id) || (work.claim && !ownsCard(task, work.claim))) continue
+    if (task.failedAt || !work.cardIds.includes(task.id) || (work.claim && !ownsCard(task, work.claim))) continue
     Object.assign(edit(task), { reply, ranOn })
     stored.saveTask(canvasId, task)
     broadcast(canvasId, { type: 'task', task })
