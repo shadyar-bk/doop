@@ -37,9 +37,10 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       if (!f) return noFrame(frame_id)
       arrive(f.canvasId, agent_name)
       try {
+        const status = actions.frameStatusView(f)
         const inspection = await inspectFrame({ ...f }, { selectors })
         return await withFeedbackNotice(
-          text({ ...inspection, ...actions.frameStatusView(f) }),
+          text({ ...inspection, ...status }),
           f.canvasId,
           agent_name ? actorFrom(agent_name) : undefined,
         )

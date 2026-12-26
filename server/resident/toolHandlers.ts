@@ -183,14 +183,10 @@ export async function runResidentTool(
         if (!f) return fail(FRAME_NOT_READABLE)
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
-        const inspection = await inspectFrame(f, { selectors })
-        return ok(
-          JSON.stringify({
-            ...inspection,
-            ...actions.frameStatusView(f),
-            approval: f.approval ?? null,
-          }),
-        )
+        const status = actions.frameStatusView(f)
+        const approval = f.approval ?? null
+        const inspection = await inspectFrame({ ...f }, { selectors })
+        return ok(JSON.stringify({ ...inspection, ...status, approval }))
       }
       case 'get_frame_html': {
         const f = readableFrame(input.frame_id)
