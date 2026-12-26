@@ -97,7 +97,8 @@ it('drops an idle canvas, but not one held, in use or waiting on a write', async
   store.updateFrame(firstId, { x: 40 }, 'owner') // debounced write pending
   store.evictIdle(HOUR / 2, at(3))
   expect(store.isLoaded(canvasId)).toBe(true)
-  await persist.saveFrameNow(store.getFrame(firstId)!)
+  // An edit also saves the canvas row. Eviction must wait for both writes.
+  await persist.settleWrites((id) => store.getFrame(id))
 
   store.evictIdle(HOUR / 2, at(4))
   expect(store.isLoaded(canvasId)).toBe(false)
