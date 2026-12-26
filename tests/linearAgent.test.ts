@@ -11,6 +11,7 @@ import {
   cancelSessions,
   disconnectAgent,
   receiveSession,
+  startLinearWorker,
   tickLinear,
   type sessionEvent,
 } from '../server/linear/jobs.ts'
@@ -437,4 +438,17 @@ describe('signed webhook boundary', () => {
     ).toBe(400)
     expect(await db.select().from(linearSessions)).toHaveLength(0)
   })
+})
+
+it('leaves the empty embedded inbox idle when webhooks are off', async () => {
+  stubEnv('DATABASE_URL', undefined)
+  stubEnv('LINEAR_WEBHOOK_SECRET', undefined)
+  const intervals = vi.spyOn(globalThis, 'setInterval')
+  try {
+    await startLinearWorker()
+    expect(intervals).not.toHaveBeenCalledWith(expect.any(Function), 5000)
+  } finally {
+    intervals.mockRestore()
+    unstubAllEnvs()
+  }
 })

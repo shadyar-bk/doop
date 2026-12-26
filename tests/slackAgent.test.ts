@@ -7,7 +7,7 @@ import type { Server } from 'node:http'
 import { db } from '../server/db/index.ts'
 import { slackInstallations, slackOAuthStates, slackSessions, tasks, canvases } from '../server/db/schema.ts'
 import { finishInstall, startInstall } from '../server/slack/oauth.ts'
-import { disconnectAgent, receiveRequest, tickSlack, type Inbound } from '../server/slack/jobs.ts'
+import { disconnectAgent, receiveRequest, startSlackWorker, tickSlack, type Inbound } from '../server/slack/jobs.ts'
 import { slackWebhookRouter, validSignature } from '../server/slack/webhook.ts'
 import { buildPrompt, plainText, titleFor } from '../server/slack/prompt.ts'
 import { store } from '../server/store.ts'
@@ -714,4 +714,17 @@ describe('signed webhook boundary', () => {
     ).toBe(401)
     expect(await db.select().from(slackSessions)).toHaveLength(0)
   })
+})
+
+it('leaves the empty embedded inbox idle when webhooks are off', async () => {
+  stubEnv('DATABASE_URL', undefined)
+  stubEnv('SLACK_SIGNING_SECRET', undefined)
+  const intervals = vi.spyOn(globalThis, 'setInterval')
+  try {
+    await startSlackWorker()
+    expect(intervals).not.toHaveBeenCalledWith(expect.any(Function), 5000)
+  } finally {
+    intervals.mockRestore()
+    unstubAllEnvs()
+  }
 })
