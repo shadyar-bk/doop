@@ -28,11 +28,13 @@ function argsCanvases(args: unknown): { canvasIds: Set<string>; unplaced: string
   return { canvasIds, unplaced }
 }
 
-/** Tools that read the frame they name and no other. */
-const READS_ONE_FRAME = new Set([
+/** Read only the named frames. Without a selection, an inspection still needs the canvas. */
+const READS_NAMED_FRAMES = new Set([
   'api frame.read',
   'get_frame',
   'get_frame_screenshot',
+  'export_frame',
+  'export_layer',
   'inspect_frame',
   'list_frame_versions',
 ])
@@ -69,14 +71,22 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   const preview = tool === 'get_tokens' && !!args && typeof args === 'object' && 'impact_of' in args
   // Ordinary instance updates still need the whole canvas.
   const input = args as Record<string, unknown> | undefined
-  const indexOnly = tool === 'get_canvas' && isCompactCanvasView(input?.view)
+  // Image links need only dimensions. A PDF reads its pages and an element id needs its frame's HTML.
+  const indexOnly =
+    (tool === 'get_canvas' && isCompactCanvasView(input?.view)) ||
+    (tool === 'export_frame' && input?.format !== 'pdf' && input?.format !== 'print-pdf') ||
+    (tool === 'export_layer' && !input?.element_id)
   const lists = LISTS.has(tool) && !indexOnly
   const target = typeof input?.frame_id === 'string' ? input.frame_id : undefined
-  const targeted = READS_ONE_FRAME.has(tool) || (tool === 'update_instances' && hasGuardedEdit(input?.instances))
+  const selection = Array.isArray(input?.frame_ids)
+    ? input.frame_ids.filter((id): id is string => typeof id === 'string')
+    : []
+  if (target !== undefined) selection.push(target)
   const scopeOn = (canvasId: string): PageScope | undefined => {
     if (indexOnly) return { pages: [], frames: [] }
+    if (READS_NAMED_FRAMES.has(tool) && selection.length) return { pages: [], frames: selection }
     if (target === undefined) return undefined
-    if (targeted) return { pages: [], frames: [target] }
+    if (tool === 'update_instances' && hasGuardedEdit(input?.instances)) return { pages: [], frames: [target] }
     return WRITES_ONE_FRAME.has(tool) ? store.frameScope(canvasId, target) : undefined
   }
   await Promise.all(
