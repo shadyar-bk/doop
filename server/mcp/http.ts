@@ -97,7 +97,7 @@ async function classifyPost(req: Request, body: unknown) {
 export async function serveMcpRequest(
   req: Request,
   res: Response,
-  buildMcpServer: (owner?: string, ownerId?: string, clientName?: string) => McpServer,
+  buildMcpServer: (owner?: string, ownerId?: string, clientName?: string, call?: string) => McpServer,
   modernHandler: (owner?: string, ownerId?: string, clientName?: string, body?: unknown) => Promise<McpHttpHandler>,
 ) {
   if (req.method !== 'POST') {
@@ -228,7 +228,9 @@ export async function serveMcpRequest(
   const catalog = userId
     ? catalogServer(req.body, req.get('mcp-protocol-version'), clientName, buildMcpServer)
     : undefined
-  const server = catalog ?? buildMcpServer(owner, userId, clientName)
+  // A single tools/call has no later request on this stateless server.
+  const call = req.body?.method === 'tools/call' ? req.body.params?.name : undefined
+  const server = catalog ?? buildMcpServer(owner, userId, clientName, call)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's

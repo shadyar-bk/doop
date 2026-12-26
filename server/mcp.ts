@@ -47,9 +47,9 @@ export function handleMcpRequest(req: Request, res: Response) {
  *  (handleMcpRequest builds one server per stateless request, so it is the
  *  name remembered from initialize, else the OAuth application's): feedback
  *  records it and agent presence reads its brand from it. */
-export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string): McpServer {
+export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string, call?: string): McpServer {
   const server = new McpServer(identity, { instructions: INSTRUCTIONS })
-  registerTools(server, owner, ownerId, clientName)
+  registerTools(server, owner, ownerId, clientName, hasStaticMcpTools() && !signalsEnabled() ? call : undefined)
   return server
 }
 
@@ -171,6 +171,11 @@ function registerTools(server: McpServer, owner?: string, ownerId?: string, clie
   if (call === 'get_guide') return registerDiscoveryTools(server, ctx)
   if (call === 'get_profile' || call === 'get_canvas' || call === 'list_canvases')
     return registerCanvasTools(server, ctx)
+  if (call === 'get_frame' || call === 'create_frame' || call === 'set_frame_html')
+    return registerFrameTools(server, ctx)
+  if (call === 'edit_frame_html' || call === 'append_frame_html' || call === 'update_frame')
+    return registerFrameEditTools(server, ctx)
+  if (call === 'get_frame_screenshot' || call === 'inspect_frame') return registerInspectionTools(server, ctx)
   registerFramePreview(server)
 
   // Keep the order clients see in tools/list, including the two groups of frame tools.
