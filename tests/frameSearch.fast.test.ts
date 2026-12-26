@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import vm from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
 import { searchFrameHtml, type FrameSearchResult, type SearchedFrame } from '../server/frameSearch.ts'
 
 /** search_frames: which frames hold a text or a pattern, bounded in what it reads back and in how long it matches. */
@@ -103,6 +104,24 @@ describe('searchFrameHtml', () => {
       ok: false,
       error: expect.stringMatching(/^pattern is not a regular expression: /),
     })
+  })
+
+  it.each([5, 249, 250, 251])('checks the shared budget before the second frame at %i ms', (elapsed) => {
+    const run = vi.spyOn(vm.Script.prototype, 'runInContext')
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (run.mock.calls.length ? elapsed : 0))
+    try {
+      const search = searchFrameHtml([frame('a', 'hit'), frame('b', 'hit')], { query: 'hit' })
+      if (elapsed < 250) {
+        expect(run).toHaveBeenCalledTimes(2)
+        expect(search).toMatchObject({ ok: true, result: { matched: 2, matchCount: 2 } })
+      } else {
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(search).toEqual({ ok: false, error: expect.stringContaining('more than 250 ms') })
+      }
+    } finally {
+      clock.mockRestore()
+      run.mockRestore()
+    }
   })
 
   it('stops a pattern that backtracks without end', () => {
