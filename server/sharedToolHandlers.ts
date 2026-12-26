@@ -2,9 +2,11 @@ import type { z } from 'zod'
 import * as actions from './actions.ts'
 import type { SharedToolName, TOOL_SHAPES } from './agentToolShapes.ts'
 import { canvasOverview } from './canvasOverview.ts'
+import { compactFrameHtml } from './componentActions.ts'
 import { runCanvasWrite } from './canvasWrites.ts'
 import * as persist from './db/persist.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
+import { searchFrameHtml, type SearchedFrame } from './frameSearch.ts'
 import { addPage, pageList, savePages } from './pageTools.ts'
 import { PrototypeScanError } from './prototypeIndex.ts'
 import { prototypeReport, prototypeUrl, setPrototypeStart } from './prototypeTools.ts'
@@ -21,7 +23,7 @@ import {
   type TokenResult,
 } from '../shared/designTokens.ts'
 import type { Surface } from '../shared/inlineData.ts'
-import { samePages } from '../shared/pages.ts'
+import { canvasPages, framePageId, pageFrames, samePages } from '../shared/pages.ts'
 import { DECISION_CAPTURE_OFF } from '../shared/designDecisions.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 
@@ -139,6 +141,27 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
         if (error instanceof PrototypeScanError) return { ok: false, error: error.message }
         throw error
       }
+    },
+  },
+  search_frames: {
+    access: 'view',
+    async run({ query, pattern, page_id, limit }, { canvas }) {
+      if (page_id && !canvasPages(canvas).some((page) => page.id === page_id))
+        return { ok: false, error: `No page ${page_id} on this canvas. Its pages are listed by get_canvas.` }
+      /* each frame is read as agents read it, which parses it: one a turn of the event loop, so a canvas of
+         many frames does not hold the server while it is read (the parsing is on the call's work budget) */
+      const read: SearchedFrame[] = []
+      for (const frame of page_id ? pageFrames(canvas, page_id) : [...canvas.frames]) {
+        read.push({
+          id: frame.id,
+          name: frame.name,
+          pageId: framePageId(canvas, frame),
+          html: compactFrameHtml(frame),
+        })
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      const found = searchFrameHtml(read, { query, pattern }, limit)
+      return found.ok ? { ok: true, data: JSON.stringify(found.result) } : found
     },
   },
   set_prototype_start: {

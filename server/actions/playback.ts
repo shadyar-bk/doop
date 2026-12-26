@@ -189,6 +189,7 @@ export function settleIdleStreamsWith(settle: (now: number) => void) {
 
 /** One stream nobody has sent to for `STREAM_IDLE_MS`, as it stood when it was found idle. */
 export type IdleStream = {
+  current: () => boolean
   frameId: string
   /** undefined for a frame that is gone, whose stream settling only closes */
   canvasId: string | undefined
@@ -202,7 +203,12 @@ export type IdleStream = {
 export function idleStreams(now = Date.now()): IdleStream[] {
   return [...streams]
     .filter(([, s]) => now - s.lastActivity > STREAM_IDLE_MS)
-    .map(([frameId, s]) => ({ frameId, canvasId: store.getFrame(frameId)?.canvasId, lastActivity: s.lastActivity }))
+    .map(([frameId, s]) => ({
+      frameId,
+      canvasId: store.getFrame(frameId)?.canvasId,
+      lastActivity: s.lastActivity,
+      current: () => streams.get(frameId) === s,
+    }))
 }
 
 /** An agent is appending to this frame right now. A one-shot reveal does not count: it is

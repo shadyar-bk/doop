@@ -18,6 +18,7 @@ import {
   Underline,
   Strikethrough,
   List,
+  ListChecks,
   ListOrdered,
   Activity,
   AlignStartVertical,
@@ -201,6 +202,7 @@ export const ItalicIcon = icon(Italic)
 export const UnderlineIcon = icon(Underline)
 export const StrikethroughIcon = icon(Strikethrough)
 export const BulletListIcon = icon(List)
+export const ListChecksIcon = icon(ListChecks)
 export const OrderedListIcon = icon(ListOrdered)
 
 export const XIcon = icon(X)

@@ -29,7 +29,7 @@ import { standaloneSelector } from '../../lib/layerEdits'
 import { framePageId } from '../../../shared/pages'
 import { currentPageCanvas } from '../../lib/pages'
 import { snapFrame } from '../../lib/snap'
-import { useStore } from '../../lib/store'
+import { canEditOpenCanvas, useStore } from '../../lib/store'
 import { throttle } from '../../lib/throttle'
 import { sendWs } from '../../lib/ws'
 import { designOffset } from './coordinates'
@@ -90,6 +90,7 @@ export function useFrameDrag({
     let send = dragSenders.get(id)
     if (!send) {
       send = throttle((r: DragRect) => {
+        if (dragSenders.get(id) !== send) return
         sendWs({
           type: 'frame:drag',
           frameId: r.id,
@@ -111,6 +112,7 @@ export function useFrameDrag({
 
   function beginDrag(e: React.PointerEvent<HTMLDivElement>, origin: DragTarget) {
     const s = useStore.getState()
+    if (!canEditOpenCanvas(s)) return
     const probeOnClick = origin === 'surface'
     const panelOnClick = origin === 'title'
     const mode = probeOnClick || panelOnClick ? 'move' : 'resize'
@@ -191,8 +193,8 @@ export function useFrameDrag({
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
     const group = frames
       .filter((f) => selectedIds.includes(f.id) && !f.locked)
-      .map((f) => ({ id: f.id, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
-    const groupIds = new Set(group.map((g) => g.id))
+      .map((f) => ({ id: f.id, preview: f, restore: f, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
+    const groupById = new Map(group.map((g) => [g.id, g]))
     const world = stage?.querySelector('.world') ?? null
     /* a standalone element is one thing on the canvas: a drag of it alone
        can land in a frame, and can be called off */
@@ -229,7 +231,18 @@ export function useFrameDrag({
       unsubscribe()
       if (imageAtPress) setImageDrag(null)
       const current = useStore.getState().canvas
+      const revoked = !canEditOpenCanvas(useStore.getState())
       for (const g of group) {
+        if (revoked) {
+          // Retire queued broadcasts and undo only our own preview. A rejoin
+          // can replace the frame even when its coordinates are identical.
+          dragSenders.delete(g.id)
+          if (g.preview !== g.restore && current?.frames.includes(g.preview)) {
+            const { x, y, width, height } = g.restore
+            useStore.getState().patchFrameLocal(g.id, { x, y, width, height })
+          }
+          continue
+        }
         if (current?.id !== frame.canvasId || !current.frames.some((f) => f.id === g.id)) continue
         useStore.getState().patchFrameLocal(g.id, g.orig)
         /* peers followed the drag's broadcasts: they follow it back too */
@@ -264,7 +277,8 @@ export function useFrameDrag({
     window.addEventListener('keyup', onKey, true)
     window.addEventListener('pointercancel', cancel)
     unsubscribe = useStore.subscribe((state, previous) => {
-      if (state.activePageId !== pageId || state.canvas?.id !== frame.canvasId) return cancel()
+      if (!canEditOpenCanvas(state) || state.activePageId !== pageId || state.canvas?.id !== frame.canvasId)
+        return cancel()
       if (mode === 'resize' && state.canvas.frames !== previous.canvas?.frames) {
         const live = state.canvas.frames.find((f) => f.id === frame.id)
         if (!live || framePageId(state.canvas, live) !== framePage) cancel()
@@ -314,7 +328,16 @@ export function useFrameDrag({
          is no longer its — and a resize still answers to ⌥ as well. Frames
          riding along in the group are not neighbours, and neither is a
          hidden frame — there is nothing on the stage to line up with. */
-      const others = currentPageCanvas()?.frames.filter((f) => !f.hidden && !groupIds.has(f.id)) ?? []
+      const others: Frame[] = []
+      for (const f of currentPageCanvas()?.frames ?? []) {
+        const g = groupById.get(f.id)
+        if (!g) {
+          if (!f.hidden) others.push(f)
+        } else if (f !== g.preview) {
+          // A peer moved this frame between pointer events.
+          g.restore = f
+        }
+      }
       /* a turned frame's edges lie along nothing: no snapping while resizing it */
       const free = (mode === 'move' ? snapBypassHeld(ev) : ev.altKey || (!imageAtPress && snapBypassHeld(ev))) || !!turn
       let snapped = free ? { ...raw, guides: [] } : snapFrame(mode, raw, others, zoom, visibleGuides(), handle)
@@ -350,7 +373,9 @@ export function useFrameDrag({
       const live = useStore.getState().canvas?.frames ?? []
       for (const g of group) {
         const f = live.find((x) => x.id === g.id)
-        if (f) sendDrag(f.id, { id: f.id, x: f.x, y: f.y, width: f.width, height: f.height })
+        if (!f) continue
+        g.preview = f
+        sendDrag(f.id, { id: f.id, x: f.x, y: f.y, width: f.width, height: f.height })
       }
       if (standaloneMove && moved) {
         const next = drawingDropFrame(toWorld(ev.clientX, ev.clientY), frame.id)
@@ -362,6 +387,7 @@ export function useFrameDrag({
     }
     function onUp(ev?: PointerEvent) {
       if (cancelled || (ev && ev.pointerId !== e.pointerId)) return
+      if (!canEditOpenCanvas(useStore.getState())) return cancel()
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', cancel)

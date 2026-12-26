@@ -1870,6 +1870,8 @@ function sizesOnly(library: DryRunLibraryEffects | undefined): DryRunLibraryEffe
 
 /** Who streams (shared/types.ts `Actor`): the room's attribution, a name at least. */
 export type DryRunStreamWriter = {
+  agentKey?: string
+  streamId?: string
   name: string
   kind?: 'user' | 'agent'
   color?: string
@@ -1922,8 +1924,10 @@ export type DryRunStreamCommand =
   | ({
       type: 'append-frame-html'
       frameId: string
+      ifUpdatedAt?: number
       chunk: string
       actor: DryRunStreamWriter
+      streamId?: string
       start?: boolean
       done?: boolean
       inline?: InlineSurface
@@ -2011,6 +2015,8 @@ function streamAnswer(
 ): DryRunAnswer {
   if (!outcome.ok) {
     if ('missing' in outcome) return { ok: false, revision, refusal: { kind: 'missing' } }
+    if ('conflict' in outcome)
+      return { ok: false, revision, refusal: { kind: 'conflict', updatedAt: outcome.conflict.updatedAt } }
     const found = outcome.inline.map(({ mime, bytes }) => ({ mime, bytes }))
     return { ok: false, revision, refusal: { kind: 'inline', found, completes: outcome.completes } }
   }

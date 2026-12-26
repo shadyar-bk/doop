@@ -80,6 +80,29 @@ export async function wait(context: Context): Promise<Outcome> {
   }
   remember([])
 
+  let pendingClaim: string | undefined
+  const unknown = new CliError(
+    'feedback assignment is unknown: the server may have assigned a request before the reply was lost',
+    EXIT.error,
+    'check the canvas for requests assigned to you before waiting again',
+  )
+  const pollFeedback = async () => {
+    const retry = !!pendingClaim
+    pendingClaim ??= crypto.randomUUID()
+    const { value } = await callJson<{ feedback: Feedback[]; replayed?: boolean }>(context.connection, 'get_feedback', {
+      canvas_id: canvasId,
+      claim_id: pendingClaim,
+      retry,
+    })
+    if (!Array.isArray(value.feedback)) throw unknown
+    if (retry && !value.replayed) {
+      if (!value.feedback.length) throw unknown
+      if (value.replayed === false) context.warnings.push(unknown.message)
+    }
+    pendingClaim = undefined
+    return value.feedback
+  }
+
   const deadline = timeout > 0 ? Date.now() + timeout : Number.POSITIVE_INFINITY
   let failures = 0
   for (;;) {
@@ -89,12 +112,15 @@ export async function wait(context: Context): Promise<Outcome> {
       const comments = wantComments
         ? (await readComments()).filter((comment) => comment.at > since && comment.from !== me)
         : []
-      const feedback = wantFeedback
-        ? (await callJson<{ feedback: Feedback[] }>(context.connection, 'get_feedback', { canvas_id: canvasId })).value
-            .feedback
-        : []
+      const feedback = wantFeedback ? await pollFeedback() : []
       failures = 0
-      remember(comments)
+      /* A failed local write must not discard feedback already claimed on the server. */
+      try {
+        remember(comments)
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        context.warnings.push(`could not save the comment mark, comments may repeat: ${reason}`)
+      }
       if (feedback.length || comments.length)
         return {
           text: [
@@ -115,17 +141,21 @@ export async function wait(context: Context): Promise<Outcome> {
           data: { feedback, comments },
         }
     } catch (error) {
+      if (error === unknown) throw error
       /* a wrong key or a missing canvas will not fix itself */
       if (error instanceof CliError && error.exitCode !== EXIT.error) throw error
       failures += 1
-      if (failures >= MAX_FAILED_POLLS) throw error
+      if (failures >= MAX_FAILED_POLLS) throw pendingClaim ? unknown : error
     }
-    if (Date.now() + interval > deadline)
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      if (pendingClaim) throw unknown
       return {
         text: `nothing from people on the canvas within ${context.flags.timeout ?? '30m'}; run \`doop wait\` again to keep waiting`,
         data: { feedback: [], comments: [], timedOut: true },
         exitCode: EXIT.timeout,
       }
-    await sleep(interval)
+    }
+    await sleep(Math.min(interval, remaining))
   }
 }

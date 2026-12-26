@@ -1,8 +1,23 @@
+import type { PGlite, QueryOptions, Results } from '@electric-sql/pglite'
 import { describe, expect, it, vi } from 'vitest'
 import { inArray } from 'drizzle-orm'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
-import { readCanvas, saveFrameNow } from '../server/db/persist.ts'
+import { setActorCanvas } from '../server/actorCanvasRegistry.ts'
+import {
+  deleteFrame,
+  deleteCanvas,
+  dropFrameSaves,
+  writeAssetRefs,
+  frameWritePending,
+  frameWriteBusy,
+  readCanvas,
+  refreshAssetRefs,
+  retryFrameWrite,
+  saveFrameNow,
+  settleWrites,
+} from '../server/db/persist.ts'
+import { createFrameQueue } from '../server/db/writes/frameQueue.ts'
 import { moveCanvasToPostgres } from '../server/canvasMoves.ts'
 import { store } from '../server/store.ts'
 import { canvasPages } from '../shared/pages.ts'
@@ -156,4 +171,217 @@ describe('frame rows', () => {
     expect(fields('legacy-set')).toEqual({ ...unset, hidden: true, locked: true, rotation: 45, approval: APPROVAL })
     console.table(table)
   })
+})
+
+function gate() {
+  let open!: () => void
+  const wait = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { wait, open }
+}
+
+function interceptInsert(frame: Frame, table: string, ...beforeInsert: (() => Promise<void>)[]) {
+  const client = (db as unknown as { $client: PGlite }).$client
+  const query = client.query.bind(client)
+  let count = 0
+  const spy = vi
+    .spyOn(client, 'query')
+    .mockImplementation(async <T>(text: string, params?: unknown[], options?: QueryOptions): Promise<Results<T>> => {
+      if (text.includes(`insert into "${table}"`) && params?.includes(frame.id)) {
+        await beforeInsert[count++]?.()
+      }
+      return query<T>(text, params, options)
+    })
+  return { spy, query }
+}
+
+it.each(['normal', 'frames', 'asset_refs', 'refresh'])(
+  'keeps the newest frame and images with delay at %s',
+  async (delay) => {
+    const frame = sourceFrame('ordered')
+    const other = store.createFrame(frame.canvasId, { name: 'other', html: '<img src="/a/other.png">' }, 'owner')!
+    await saveFrameNow(frame)
+    await saveFrameNow(other)
+    const held = gate()
+    const release = gate()
+    const { spy, query } = interceptInsert(frame, delay === 'refresh' ? 'asset_refs' : delay, () => {
+      held.open()
+      return release.wait
+    })
+    try {
+      frame.html = '<img src="/a/first.png">'
+      frame.updatedAt++
+      if (delay === 'refresh') refreshAssetRefs(frame)
+      const first = delay === 'refresh' ? held.wait : saveFrameNow(frame)
+      if (delay === 'normal') await first
+      else await Promise.race([held.wait, first])
+      expect(frameWriteBusy(frame.id)).toBe(delay !== 'normal')
+
+      frame.html = '<img src="/a/second.png">'
+      frame.updatedAt++
+      const second = saveFrameNow(frame)
+      // This frame must finish even while the first frame's SQL is held.
+      await saveFrameNow(other)
+      release.open()
+      await Promise.all([first, second])
+
+      const stored = await query(
+        'select html, updated_at, asset_id from frames left join asset_refs on frame_id = frames.id where frames.id = $1',
+        [frame.id],
+      )
+      expect(stored.rows).toEqual([{ html: frame.html, updated_at: frame.updatedAt, asset_id: 'second' }])
+      expect(frameWriteBusy(frame.id)).toBe(false)
+    } finally {
+      release.open()
+      spy.mockRestore()
+    }
+  },
+)
+
+it('lets a later save proceed after failure and skips cancelled writes waiting their turn', async () => {
+  const frame = sourceFrame('retry')
+  const release = gate()
+  const attempts: string[] = []
+  const queue = createFrameQueue(async (f, _mustLand, saves) => {
+    attempts.push(f.name)
+    if (attempts.length === 1) {
+      await release.wait
+      throw new Error('write failed')
+    }
+    saves.stored(saves.generation())
+  })
+  const first = queue.saveFrameNow(frame)
+  const cancelled = queue.saveFrameNow({ ...frame, name: 'cancelled' })
+  queue.cancel(frame.id)
+  const restored = queue.saveFrameNow({ ...frame, name: 'restored' })
+  expect(attempts).toEqual(['retry'])
+  release.open()
+  await expect(first).rejects.toThrow('write failed')
+  await Promise.all([cancelled, restored])
+  expect(attempts).toEqual(['retry', 'restored'])
+  expect(queue.frameWriteBusy(frame.id)).toBe(false)
+})
+
+it.each([false, true])('retries a failed image replacement (actor=%s)', async (actor) => {
+  const frame = sourceFrame('retry images')
+  frame.html = '<img src="/a/old.png">'
+  await saveFrameNow(frame)
+  setActorCanvas(frame.canvasId, actor)
+  const { spy, query } = interceptInsert(frame, 'asset_refs', async () => {
+    throw new Error('image insert failed')
+  })
+  try {
+    frame.html = '<img src="/a/new.png">'
+    frame.updatedAt++
+    await expect(saveFrameNow(frame)).rejects.toThrow()
+    expect(frameWritePending(frame.id)).toBe(true)
+    retryFrameWrite(frame)
+    await settleWrites((id) => (id === frame.id ? frame : undefined))
+    expect((await query('select asset_id from asset_refs where frame_id = $1', [frame.id])).rows).toEqual([
+      { asset_id: 'new' },
+    ])
+    expect(frameWriteBusy(frame.id)).toBe(false)
+  } finally {
+    setActorCanvas(frame.canvasId, false)
+    spy.mockRestore()
+  }
+})
+
+it.each([
+  ['frames', 'frame'],
+  ['asset_refs', 'frame'],
+  ['frames', 'canvas'],
+  ['asset_refs', 'canvas'],
+] as const)('holds %s insert through %s deletion', async (table, target) => {
+  const frame = sourceFrame('delete')
+  await saveFrameNow(frame)
+  const held = gate()
+  const release = gate()
+  const { spy, query } = interceptInsert(frame, table, () => {
+    held.open()
+    return release.wait
+  })
+  try {
+    frame.html = '<img src="/a/late.png">'
+    frame.updatedAt++
+    const saving = saveFrameNow(frame)
+    await Promise.race([held.wait, saving])
+    expect(frameWriteBusy(frame.id)).toBe(true)
+    if (target === 'canvas') {
+      dropFrameSaves([frame])
+      deleteCanvas(frame.canvasId)
+    } else deleteFrame(frame.id, frame.canvasId)
+    await saveFrameNow(sourceFrame('independent'))
+    release.open()
+    await saving
+    await settleWrites(() => undefined)
+    expect((await query('select id from frames where id = $1', [frame.id])).rows).toEqual([])
+    expect((await query('select asset_id from asset_refs where frame_id = $1', [frame.id])).rows).toEqual([])
+    expect(frameWriteBusy(frame.id)).toBe(false)
+  } finally {
+    release.open()
+    spy.mockRestore()
+  }
+})
+
+it('keeps the third overlapping save dirty when its image insert fails', async () => {
+  const frame = sourceFrame('three saves')
+  await saveFrameNow(frame)
+  const held = gate()
+  const release = gate()
+  const { spy, query } = interceptInsert(
+    frame,
+    'asset_refs',
+    () => {
+      held.open()
+      return release.wait
+    },
+    async () => {},
+    async () => {
+      throw new Error('third insert failed')
+    },
+  )
+  const save = (image: string) => {
+    frame.html = `<img src="/a/${image}.png">`
+    frame.updatedAt++
+    return saveFrameNow(frame)
+  }
+  try {
+    const first = save('first')
+    await Promise.race([held.wait, first])
+    const second = save('second')
+    const third = save('third')
+    release.open()
+    await Promise.all([first, second, expect(third).rejects.toThrow()])
+    expect(frameWritePending(frame.id)).toBe(true)
+    retryFrameWrite(frame)
+    await settleWrites((id) => (id === frame.id ? frame : undefined))
+    expect((await query('select asset_id from asset_refs where frame_id = $1', [frame.id])).rows).toEqual([
+      { asset_id: 'third' },
+    ])
+    expect(frameWriteBusy(frame.id)).toBe(false)
+  } finally {
+    release.open()
+    spy.mockRestore()
+  }
+})
+
+it('ignores actor image repair arriving after deletion', async () => {
+  const frame = sourceFrame('late repair')
+  setActorCanvas(frame.canvasId, true)
+  try {
+    await saveFrameNow(frame)
+    deleteFrame(frame.id, frame.canvasId)
+    await settleWrites(() => undefined)
+    await writeAssetRefs(frame, '<img src="/a/deleted.png">')
+    expect(
+      await db
+        .select()
+        .from(t.assetRefs)
+        .where(inArray(t.assetRefs.frameId, [frame.id])),
+    ).toEqual([])
+  } finally {
+    setActorCanvas(frame.canvasId, false)
+  }
 })

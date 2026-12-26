@@ -42,7 +42,8 @@ function ownStyle(text: string) {
 
 /** The parts of it asked for so far, and the frame they are of: its version (`at`), and while its
  *  HTML is in memory which one (`key`), since a move writes the frame and changes no text. */
-interface Known extends Partial<Omit<FrameOutline, 'syncMarker'>> {
+interface Known extends Partial<Pick<FrameOutline, 'length' | 'placed'>> {
+  style?: Pick<FrameOutline, 'colors' | 'fonts'>
   at: number
   rendered?: number
   key?: symbol
@@ -111,7 +112,9 @@ export function keepOutline(frame: Frame, outline: FrameOutline) {
   undescribed.delete(frame)
   known.set(frame, {
     filed: outline,
-    ...outline,
+    length: outline.length,
+    placed: outline.placed,
+    style: { colors: outline.colors, fonts: outline.fonts },
     syncMarker: outline.syncMarker ?? null,
     ...stampOf(frame),
   })
@@ -138,7 +141,7 @@ const textOf = (frame: Frame): string => standingMap(frame)?.source ?? residentS
 export const holdsMain = (frame: Frame, componentId: string): boolean =>
   textOf(frame).includes(`${DOOP_ATTR.component}="${componentId}"`)
 
-function part<K extends 'length' | 'placed' | 'colors' | 'fonts'>(
+function part<K extends 'length' | 'placed' | 'style'>(
   frame: Frame,
   name: K,
   read: (text: string) => NonNullable<Known[K]>,
@@ -164,8 +167,7 @@ export const placedIn = (frame: Frame, defs: readonly ComponentDef[]): ReadonlyM
   part(frame, 'placed', (text) => runOperation('describe frame', frame.canvasId, () => placedCounts(text, defs)))
 
 export function frameStyle(frame: Frame): Pick<FrameOutline, 'colors' | 'fonts'> {
-  const colors = part(frame, 'colors', (text) => ownStyle(text).colors)
-  return { colors, fonts: part(frame, 'fonts', (text) => ownStyle(text).fonts) }
+  return part(frame, 'style', ownStyle)
 }
 
 /** `<sync key id>/<page>` of a synced frame. */

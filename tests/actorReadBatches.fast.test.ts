@@ -23,6 +23,10 @@ describe('readBatches', () => {
     ])
   })
 
+  it('keeps a frame that fills the read exactly in the same batch', () => {
+    expect(readBatches([entry('a', 4), entry('b', 6), entry('c', 1)], 10)).toEqual([['a', 'b'], ['c']])
+  })
+
   it('reads a frame larger than the limit on its own', () => {
     expect(readBatches([entry('a', 2), entry('huge', 25), entry('b', 2)], 10)).toEqual([['a'], ['huge'], ['b']])
   })
@@ -34,7 +38,7 @@ describe('readInBatches', () => {
     let most = 0
     const read = async (ids: string[]) => {
       most = Math.max(most, ++running)
-      await new Promise((resolve) => setTimeout(resolve, 5))
+      await new Promise<void>((resolve) => setImmediate(resolve))
       running--
       return ids.map(frame)
     }
@@ -52,7 +56,7 @@ describe('readInBatches', () => {
       inFlight++
       try {
         if (ids[0] === 'a') throw new Error('actor away')
-        await new Promise((resolve) => setTimeout(resolve, 20))
+        await new Promise<void>((resolve) => setImmediate(resolve))
         return ids.map(frame)
       } finally {
         inFlight--
@@ -68,14 +72,15 @@ describe('readInBatches', () => {
   })
 
   it('stops handing out reads once told to stop, without an error', async () => {
-    let stopped = false
+    const asked: string[] = []
     const read = async (ids: string[]) => {
-      stopped = true
+      asked.push(...ids)
       return ids.map(frame)
     }
-    const result = await readInBatches(alone('a', 'b', 'c', 'd', 'e'), read, () => stopped, 10)
+    const result = await readInBatches(alone('a', 'b', 'c', 'd', 'e'), read, () => asked.length > 0, 10)
     expect(result.error).toBeUndefined()
-    expect(result.frames.length + result.failed.length).toBe(5)
-    expect(result.failed.length).toBeGreaterThan(0)
+    expect(asked).toEqual(['a'])
+    expect(result.frames).toEqual([frame('a')])
+    expect(result.failed.sort()).toEqual(['b', 'c', 'd', 'e'])
   })
 })

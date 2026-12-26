@@ -138,16 +138,28 @@ export class LocalAgentRuns {
 
   authorized(id: string, token: string): Run | undefined {
     const run = this.runs.get(id)
-    return run && !run.closing && !run.request.isCanceled?.() && run.deviceId && token === run.job.token
+    return run &&
+      !run.closing &&
+      !run.request.signal?.aborted &&
+      !run.request.isCanceled?.() &&
+      run.deviceId &&
+      token === run.job.token
       ? run
       : undefined
   }
 
-  async execute(id: string, token: string, name: string, input: Record<string, unknown>) {
+  async execute(
+    id: string,
+    token: string,
+    name: string,
+    input: Record<string, unknown>,
+    canExecute: () => Promise<boolean>,
+  ) {
     const run = this.authorized(id, token)
     if (!run || !run.request.tools.some((tool) => tool.name === name)) throw new Error('Run or tool unavailable')
-    const result = run.tail.then(() => {
-      if (run.closing || run.request.isCanceled?.()) throw new Error('Run ended')
+    const result = run.tail.then(async () => {
+      if (!this.authorized(id, token) || !(await canExecute())) throw new Error('Run access revoked')
+      if (this.authorized(id, token) !== run || this.expired(run, Date.now())) throw new Error('Run ended')
       return run.request.execute({ type: 'tool_use', id: randomUUID(), name, input })
     })
     run.tail = result.catch(() => {})
@@ -186,10 +198,14 @@ export class LocalAgentRuns {
   async expire(now = Date.now()) {
     await Promise.all(
       [...this.runs.values()]
-        .filter((r) => !r.closing && (r.request.isCanceled?.() || this.away(r, now) || now - r.startedAt > 30 * 60_000))
+        .filter((r) => !r.closing && (r.request.isCanceled?.() || this.expired(r, now)))
         .map((r) => this.close(r, expiry(r, this.away(r, now)))),
     )
     for (const [userId, device] of this.devices) if (now - device.at > 60_000) this.devices.delete(userId)
+  }
+
+  private expired(run: Run, now: number) {
+    return this.away(run, now) || now - run.startedAt > 30 * 60_000
   }
 
   /** The desktop carrying a run out stopped polling, or no desktop that could

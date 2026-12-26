@@ -75,3 +75,24 @@ it('rejects empty, reordered and unrelated view responses', async () => {
     )
   }
 })
+
+it.each(['worker', 'server'])('still rejects a missing current frame from the %s', async (stage) => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    const fallback = new URL(url, 'https://example.org').searchParams.get('renderer') === 'server'
+    const view = stage === 'server' && !fallback ? { kind: 'source', source: 'ref' } : { kind: 'missing' }
+    return Response.json({ version: 1, views: [{ frameId: 'a', ...view }] })
+  })
+  await expect(readWindow('c', ['a'], [], new FrameRenderer(), signal, new Set(['a']))).rejects.toThrow(
+    stage === 'server' ? 'No server expansion' : 'Frame view not available',
+  )
+})
+
+it('returns an unchanged neighbor when another frame is invalidated during the read', async () => {
+  const current = new Set(['a', 'b'])
+  const neighbor = { frameId: 'b', kind: 'expanded', html: 'kept', updatedAt: 2, rendered: 0 }
+  vi.stubGlobal('fetch', async () => {
+    current.delete('a')
+    return Response.json({ version: 1, views: [{ frameId: 'a', kind: 'missing' }, neighbor] })
+  })
+  expect(await readWindow('c', ['a', 'b'], [], new FrameRenderer(), signal, current)).toEqual([neighbor])
+})

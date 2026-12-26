@@ -9,6 +9,8 @@ import { CliError, EXIT } from './errors.ts'
  * a Streamable HTTP endpoint (one POST a message, answered as JSON or as an event stream).
  */
 
+class ExpiredSession extends CliError {}
+
 export interface Peer {
   tools(): Promise<string[]>
   /** A tool's answer: the text of each block it sent, in order. */
@@ -22,6 +24,7 @@ interface Answer {
     protocolVersion?: unknown
     content?: { type: string; text?: string }[]
     isError?: boolean
+    nextCursor?: string
     tools?: { name: string }[]
   }
   error?: { message?: string }
@@ -101,7 +104,16 @@ function overStdio(command: string, what: string): { send: Send; close: () => vo
 function answerIn(body: string, id: number): Answer | undefined {
   const candidates = body.trimStart().startsWith('{')
     ? [body]
-    : body.split(/\r?\n/).flatMap((line) => (line.startsWith('data:') ? [line.slice(5)] : []))
+    : body
+        .replace(/\r\n?/g, '\n')
+        .split('\n\n')
+        .map((event) =>
+          event
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).replace(/^ /, ''))
+            .join('\n'),
+        )
   for (const candidate of candidates) {
     try {
       const answer = JSON.parse(candidate) as Answer
@@ -116,10 +128,12 @@ function answerIn(body: string, id: number): Answer | undefined {
 function overHttp(url: string, what: string, token: string | undefined): { send: Send; close: () => void } {
   let session: string | undefined
   let version: string | undefined
+  let expired: ExpiredSession | undefined
   let nextId = 1
   return {
     async send(method, params, notify = false) {
       const id = nextId++
+      if (expired && method !== 'initialize') throw expired
       let response: Response
       try {
         response = await fetch(url, {
@@ -139,6 +153,11 @@ function overHttp(url: string, what: string, token: string | undefined): { send:
           `could not reach ${what} at ${url}: ${error instanceof Error ? error.message : String(error)}`,
         )
       }
+      if (response.status === 404 && session && method !== 'initialize') {
+        session = version = undefined
+        expired = new ExpiredSession(`${what} at ${url} answered 404`)
+        throw expired
+      }
       session = response.headers.get('mcp-session-id') ?? session
       if (response.status === 401) throw new CliError(`${what} at ${url} asks for a sign-in`, EXIT.auth)
       if (!response.ok) throw new CliError(`${what} at ${url} answered ${response.status}`)
@@ -149,6 +168,7 @@ function overHttp(url: string, what: string, token: string | undefined): { send:
         const selected = answer.result?.protocolVersion
         if (typeof selected !== 'string' || !selected) throw new CliError(`${what}: missing MCP protocol version`)
         if (!HTTP_VERSIONS.has(selected)) throw new CliError(`${what}: unsupported MCP protocol version`)
+        expired = undefined
         version = selected
       }
       return answer
@@ -159,26 +179,51 @@ function overHttp(url: string, what: string, token: string | undefined): { send:
 
 /** Connects to an MCP server: `target` is its http(s) URL (with `token` as its Bearer credential,
  *  when it asks for one), or the command that runs it. */
-export async function connectPeer(target: string, what: string, token?: string): Promise<Peer> {
+export async function connectPeer(
+  target: string,
+  what: string,
+  token?: string,
+  options?: { readOnly: true },
+): Promise<Peer> {
   const { send, close } = /^https?:\/\//.test(target) ? overHttp(target, what, token) : overStdio(target, what)
   const ask: Send = async (method, params) => {
     const answer = await send(method, params)
     if (answer.error) throw new CliError(`${what}: ${answer.error.message ?? `${method} failed`}`)
     return answer
   }
-  try {
+  async function initialize() {
     await ask('initialize', HELLO)
     await send('notifications/initialized', {}, true)
+  }
+  try {
+    await initialize()
   } catch (error) {
     close()
     throw error
   }
   return {
     async tools() {
-      return ((await ask('tools/list', {})).result?.tools ?? []).map((tool) => tool.name)
+      const names: string[] = []
+      const seen = new Set<string>()
+      let cursor: string | undefined
+      for (;;) {
+        const { result } = await ask('tools/list', cursor === undefined ? {} : { cursor })
+        for (const tool of result?.tools ?? []) names.push(tool.name)
+        cursor = result?.nextCursor
+        if (cursor === undefined) break
+        if (typeof cursor !== 'string' || seen.has(cursor)) throw new CliError(`${what}: invalid tools/list cursor`)
+        seen.add(cursor)
+      }
+      return names
     },
     async call(tool, args) {
-      const { result } = await ask('tools/call', { name: tool, arguments: args })
+      const read = () => ask('tools/call', { name: tool, arguments: args })
+      const { result } = await read().catch(async (error: unknown) => {
+        // A lost reply to a write must never cause a second mutation.
+        if (!(error instanceof ExpiredSession) || !options?.readOnly) throw error
+        await initialize()
+        return read()
+      })
       const text = (result?.content ?? []).flatMap((block) => (block.type === 'text' && block.text ? [block.text] : []))
       /* the last block says what went wrong; Paper leads with one naming the file */
       if (result?.isError) throw new CliError(`${what}: ${tool} failed: ${(text.at(-1) ?? '').slice(0, 500)}`)

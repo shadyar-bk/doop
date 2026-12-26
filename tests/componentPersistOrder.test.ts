@@ -149,13 +149,18 @@ describe('writes to one component row', () => {
 
   /* last: a drained module stays drained */
   it('reach the database at shutdown, a retry waiting out its delay included', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.useFakeTimers()
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     pool.failures = 1
     persist.saveComponent('canvas-1', filled, true)
-    await vi.waitFor(() => expect(pool.sent).toBe(1))
-    const started = Date.now()
-    await persist.flush(() => undefined)
-    expect(Date.now() - started).toBeLessThan(400)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('retrying'), expect.any(Error))
+    expect(pool.sent).toBe(1)
+
+    const flushing = persist.flush(() => undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pool.sent).toBe(2)
+    await flushing
     expect(stored()?.rev).toBe(1)
   })
 })

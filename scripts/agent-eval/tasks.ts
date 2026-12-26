@@ -32,9 +32,15 @@ function copy(screen: FrameState, component: string, text: string): Instance {
   return found
 }
 
-const same = (a: Instance, b: Instance) =>
-  JSON.stringify([a.component_id, a.props, a.overridden_parts]) ===
-  JSON.stringify([b.component_id, b.props, b.overridden_parts])
+function same(a: Instance, b: Instance, allowedProp?: string) {
+  const keys = new Set([...Object.keys(a.props), ...Object.keys(b.props)])
+  return (
+    a.component_id === b.component_id &&
+    [...keys].every((key) => key === allowedProp || a.props[key] === b.props[key]) &&
+    a.overridden_parts.length === b.overridden_parts.length &&
+    a.overridden_parts.every((part) => b.overridden_parts.includes(part))
+  )
+}
 
 /** Why the copies of a screen did not stay as they were: each one before is still there by id, unchanged unless
  *  `changed` names it. */
@@ -47,6 +53,14 @@ function copiesKept(before: FrameState, after: FrameState, changed: string[] = [
       return `${before.name}: the ${old.component} copy ${old.instance_id} changed too (${JSON.stringify(now.props)}, overrides ${now.overridden_parts.join(',') || 'none'})`
   }
   return undefined
+}
+
+/** Even the edited copy must keep its component, other properties and part overrides. */
+function singlePropEdit(before: FrameState, after: FrameState, target: Instance, prop: string) {
+  const reason = copiesKept(before, after, [target.instance_id])
+  if (reason) return reason
+  const edited = after.instances.find((i) => i.instance_id === target.instance_id)!
+  if (!same(target, edited, prop)) return `${target.component} copy ${target.instance_id} changed beyond ${prop}`
 }
 
 /** Why the rest of the canvas did not stay as it was: the screens not named, byte for byte in short form, no screen
@@ -171,6 +185,14 @@ const TAGS =
 
 const instancesOf = (screen: FrameState, component: string) => screen.instances.filter((i) => i.component === component)
 
+/** Check the whole card so the requested words cannot hide a second edit in the same copy. */
+function cardTextEdit(before: FrameState, after: FrameState, card: Instance, from: string, to: string) {
+  const original = copyRoot(before, card.instance_id)
+  const edited = copyRoot(after, card.instance_id)
+  if (!original || !edited || textOf(edited) !== textOf(original).replace(from, to))
+    return `${before.name}: expected only "${from}" to change to "${to}" in card ${card.instance_id}`
+}
+
 /** A screen the run added. */
 const addedScreen = (before: CanvasState, after: CanvasState) =>
   after.frames.find((f) => !before.frames.some((old) => old.id === f.id))
@@ -183,7 +205,7 @@ export const TASKS: Task[] = [
       const target = copy(frame(before, 'Home'), 'Button', 'Book a demo')
       const home = frame(after, 'Home')
       return first(
-        copiesKept(frame(before, 'Home'), home, [target.instance_id]),
+        singlePropEdit(frame(before, 'Home'), home, target, 'label'),
         () => {
           const text = textOf(copyRoot(home, target.instance_id)!)
           return text === 'Talk to sales' ? undefined : `the button reads "${text}"`
@@ -200,10 +222,9 @@ export const TASKS: Task[] = [
       const target = copy(frame(before, 'Home'), 'Card', 'happpen')
       const home = frame(after, 'Home')
       return first(
-        copiesKept(frame(before, 'Home'), home, [target.instance_id]),
+        singlePropEdit(frame(before, 'Home'), home, target, 'text'),
         () => {
-          const text = textOf(copyRoot(home, target.instance_id)!)
-          return text.includes('as they happen.') ? undefined : `the card reads "${text}"`
+          return cardTextEdit(frame(before, 'Home'), home, target, 'happpen', 'happen')
         },
         shellKept(before, after, 'Home'),
         restKept(before, after, { screens: ['Home'] }),
@@ -257,6 +278,11 @@ export const TASKS: Task[] = [
     check(before, after) {
       for (const name of ['Home', 'Pricing']) {
         const screen = frame(after, name)
+        const original = frame(before, name)
+        for (const card of instancesOf(original, 'Card')) {
+          const reason = cardTextEdit(original, screen, card, 'Learn more', 'Read more')
+          if (reason) return reason
+        }
         const buttons = elements(screen.composed)
           .filter((el) => attr(el, 'class') === 'btn')
           .map(textOf)
@@ -330,7 +356,7 @@ export const TASKS: Task[] = [
       const target = instancesOf(frame(before, 'Home'), 'Icon').find((i) => i.props.name === 'bell')!
       const home = frame(after, 'Home')
       return first(
-        copiesKept(frame(before, 'Home'), home, [target.instance_id]),
+        singlePropEdit(frame(before, 'Home'), home, target, 'name'),
         () => {
           const shown = attr(copyRoot(home, target.instance_id)!, 'data-name')
           return shown === 'mail' ? undefined : `the icon shows ${shown}`

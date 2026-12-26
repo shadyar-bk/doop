@@ -191,6 +191,11 @@ page: [INDEX.md](INDEX.md).
   bounds zod 4 also checks. An MCP call is checked by the SDK and answers in zod 4's own words. A free-keyed object
   is `keyed` (`shared/schemaFields.ts`), whose JSON Schema leaves out zod 4's `propertyNames`; objects no longer
   carry `additionalProperties: false` (unknown parameters were always dropped, never refused).
+- A whole design replacement takes `expected_updated_at`, the ISO `updatedAt` from MCP `get_frame` or the
+  Doop Agent's `get_frame_html` or `inspect_frame`. Pass it to `set_frame_html`, the `start=true` chunk of
+  `append_frame_html` or `begin_frame_rewrite`. Omission targets the frame as created. After any change,
+  read again and incorporate the current edits. The write host checks the version when replacing the HTML,
+  including at `commit_frame_rewrite`. Later stream chunks append to the current document.
 - The Doop Agent's `create_frame` and `set_frame_html` take a complete document of 80 to 12,000 characters after
   trimming (`server/resident/frameHtml.ts`). For a larger new design it first creates a small, visible version.
   With the returned ID or an existing frame's ID, `begin_frame_rewrite` starts a draft, `append_frame_rewrite`
@@ -221,6 +226,13 @@ page: [INDEX.md](INDEX.md).
   `server/pageTools.ts`, the resident discovers frames by name or page through paginated `list_frames` and reads page details with `get_canvas`. A
   run whose only work was arranging counts as delivered (`arrangeWrites`). Tests: the page and
   `update_canvas` cases in `mcp-tools.test.ts`, `residentPageTools.chrome.test.ts`.
+- Batch inspection (`server/frameInspections.ts`). MCP's `inspect_frame` accepts `frame_ids` (up to 20)
+  or `canvas_id` with an optional `page_id`. It returns totals and only frames with layout problems.
+  Unreadable IDs appear in `missing`. Failed renders and frames not started within 30 seconds appear in
+  `failed`. A call renders up to 20 frames, two at a time. For a canvas or page, pass `next_after` as
+  `after` to continue. With `frame_id`, `problems_only` omits the design summary and automatic outline
+  but keeps requested selectors. The resident agent continues to inspect one frame at a time.
+  Tests in `inspectManyFrames.chrome.test.ts`, `frameInspections.test.ts` and `agentToolParity.test.ts`.
 - Fitting a frame to its content (`server/frameFit.ts`, `measureContent` in
   `server/screenshot.ts`): `fit_to_content` (`FIT_AXES`: `"height"`, `"width"`, `"both"`) on
   `update_frame`, `create_frame` and `set_frame_html`, for MCP agents and the resident alike
@@ -264,6 +276,13 @@ page: [INDEX.md](INDEX.md).
   render sizes its viewport through `frameViewport` / `designPx`. Tests: `frameFit.chrome.test.ts`, the
   fit cases in `residentPageTools.chrome.test.ts` (`tests/measureGate.ts` holds a measure so a test can
   change the frame mid-fit without a timer).
+- Frame inspection (`inspect_frame`, MCP and Doop Agent) returns up to 30 layout problems and the full
+  `problemCount`. After `off-frame`, `clipped` and `overlap`, `overflow` flags in-frame content that extends
+  past the content box of a non-clipping container with a background, border or shadow. For example, padding
+  can push a full-width field past its panel. `selector` identifies the child and `other` the container.
+  Text can also overflow its own box, in which case `other` is absent. The check skips deliberate offsets,
+  centred protrusions, clipping and scrolling boundaries. Tests: `inspectFrame.chrome.test.ts`,
+  `inspectFrameOverflow.chrome.test.ts`.
 - Design inspiration (`server/inspiration.ts`, `search_inspiration` in MCP and the resident agent):
   One Page Love's API (`ONEPAGELOVE_API_KEY`; unset, the tool tells agents to brief without an
   exemplar). `/v1/search` resolves the query to taxonomy filters, `/v1/inspirations?status=live`

@@ -50,11 +50,11 @@ describe('local Claude run ownership', () => {
     const execute = vi.fn(harness().execute)
     const result = runs.start('alice', { model: 'default' }, harness(execute))
     const job = runs.poll('alice', 'first')!
-    await expect(runs.execute(job.id, 'wrong-token', 'create_frame', {})).rejects.toThrow()
-    await expect(runs.execute(job.id, job.token, 'Bash', {})).rejects.toThrow()
+    await expect(runs.execute(job.id, 'wrong-token', 'create_frame', {}, async () => true)).rejects.toThrow()
+    await expect(runs.execute(job.id, job.token, 'Bash', {}, async () => true)).rejects.toThrow()
     expect(execute).not.toHaveBeenCalled()
     await runs.cancel('alice')
-    await expect(runs.execute(job.id, job.token, 'create_frame', {})).rejects.toThrow()
+    await expect(runs.execute(job.id, job.token, 'create_frame', {}, async () => true)).rejects.toThrow()
     expect((await result).success).toBe(false)
   })
 
@@ -76,8 +76,8 @@ describe('local Claude run ownership', () => {
       }),
     )
     const job = runs.poll('alice', 'first')!
-    const call = runs.execute(job.id, job.token, 'create_frame', {})
-    await Promise.resolve()
+    const call = runs.execute(job.id, job.token, 'create_frame', {}, async () => true)
+    await vi.waitFor(() => expect(order).toEqual(['started']))
     const finish = runs.finish(job.id, 'alice', 'first', { success: true, text: 'Done' }).then(() => {
       order.push('completed')
     })
@@ -166,7 +166,7 @@ it('stops a canceled canvas run without stopping another run on the same account
   const second = runs.start('alice', { model: 'default' }, harness())
   const job = runs.poll('alice', 'desktop')!
   canceled = true
-  await expect(runs.execute(job.id, job.token, 'create_frame', {})).rejects.toThrow()
+  await expect(runs.execute(job.id, job.token, 'create_frame', {}, async () => true)).rejects.toThrow()
   expect(execute).not.toHaveBeenCalled()
   await runs.expire()
   expect(await first).toEqual({ success: false, text: 'Task stopped.', fromDoop: true })

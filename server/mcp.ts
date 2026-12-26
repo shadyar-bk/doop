@@ -1,13 +1,15 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import packageJson from '../package.json' with { type: 'json' }
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { ToolCallback } from '@modelcontextprotocol/server'
 import { wrapMcpServer } from '@glassray/signals/mcp'
 /* starts the Glassray SDK before wrapMcpServer below hands it anything */
 import { signalsEnabled } from './glassray.ts'
 import type { Request, Response } from 'express'
 import { store } from './store.ts'
 import { hasStaticMcpTools } from './extensions.ts'
-import { registerFramePreview } from './chatgptApp.ts'
+import { embedsPreview, registerFramePreview } from './chatgptApp.ts'
 import { loadToolTargets } from './toolLoads.ts'
 import { createToolContext } from './mcp/context.ts'
 import { INSTRUCTIONS } from './mcp/instructions.ts'
@@ -36,7 +38,7 @@ export { mcpAgentKey } from './mcp/context.ts'
 export { describeFeedback } from './mcp/feedback.ts'
 
 export function handleMcpRequest(req: Request, res: Response) {
-  return serveMcpRequest(req, res, buildMcpServer)
+  return serveMcpRequest(req, res, buildMcpServer, modernMcpHandler)
 }
 
 /** owner is the connecting user's display name (for attribution); ownerId is
@@ -46,8 +48,93 @@ export function handleMcpRequest(req: Request, res: Response) {
  *  name remembered from initialize, else the OAuth application's): feedback
  *  records it and agent presence reads its brand from it. */
 export function buildMcpServer(owner?: string, ownerId?: string, clientName?: string, call?: string): McpServer {
+  const server = new McpServer(identity, { instructions: INSTRUCTIONS })
+  registerTools(server, owner, ownerId, clientName, hasStaticMcpTools() && !signalsEnabled() ? call : undefined)
+  return server
+}
+
+const identity = { name: 'doop-canvas', version: packageJson.version }
+
+// Wrap with Doop's Zod. Letting the SDK wrap our fields with its own
+// nested Zod can mix incompatible JSON Schema generators during tools/list.
+function toolSchema(shape: z.ZodRawShape | z.ZodType | undefined) {
+  if (!shape || shape instanceof z.ZodType) return shape
+  return z.object(shape)
+}
+
+// Only reuse the SDK's static definitions. Never store a request, a response
+// envelope, or a callback bound to the current account.
+const modernTools = new Map<boolean, import('@modelcontextprotocol/server').Tool[]>()
+
+export async function modernMcpHandler(owner?: string, ownerId?: string, clientName?: string, body?: unknown) {
+  const message = body as { method?: string; params?: { name?: string } } | undefined
+  const fixed = hasStaticMcpTools() && !signalsEnabled()
+  if (!fixed) modernTools.clear()
+  const list =
+    fixed &&
+    ownerId &&
+    message?.method === 'tools/list' &&
+    message.params &&
+    Object.keys(message.params).every((key) => key === '_meta')
+  const preview = embedsPreview(clientName)
+  const tools = list ? modernTools.get(preview) : undefined
+  const call = fixed && message?.method === 'tools/call' ? message.params?.name : undefined
+  const { createMcpHandler, McpServer: ModernServer } = await import('@modelcontextprotocol/server')
+  const handler = createMcpHandler(
+    () => {
+      const modern = new ModernServer(identity, {
+        instructions: INSTRUCTIONS,
+        // This request owns no persistent event bus or change subscriptions.
+        capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
+      })
+      if (fixed && message?.method === 'server/discover') return modern
+      if (tools) {
+        modern.server.setRequestHandler('tools/list', () => ({ tools }))
+        return modern
+      }
+      // Keep the v1 registration surface for extensions and Glassray. Only the
+      // modern server is connected. Both SDKs preserve (args, context) vs (context) callback arity.
+      const registrations = new McpServer(identity)
+      type Shape = z.ZodRawShape | z.ZodType
+      type Config = Parameters<typeof registrations.registerTool<Shape, Shape>>[1]
+      function register(name: string, config: Config, callback: ToolCallback<z.ZodType> | ToolCallback) {
+        const { inputSchema, outputSchema, ...metadata } = config
+        const output = toolSchema(outputSchema)
+        if (!inputSchema)
+          return modern.registerTool(name, { ...metadata, outputSchema: output }, callback as ToolCallback)
+        return modern.registerTool(
+          name,
+          {
+            ...metadata,
+            inputSchema: toolSchema(inputSchema),
+            outputSchema: output,
+          },
+          callback as ToolCallback<z.ZodType>,
+        )
+      }
+      registrations.registerTool = register as unknown as McpServer['registerTool']
+      registrations.registerResource = modern.registerResource.bind(modern) as unknown as McpServer['registerResource']
+      registerTools(registrations, owner, ownerId, clientName, call)
+      return modern
+    },
+    { legacy: 'reject', maxSubscriptions: 0 },
+  )
+  if (!list || tools) return handler
+  // Cold request: let the SDK generate and validate the full catalogue.
+  const fetch = handler.fetch
+  handler.fetch = async (request, options) => {
+    const response = await fetch(request, options)
+    if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+      const { result } = await response.clone().json()
+      if (Array.isArray(result?.tools) && !result.nextCursor) modernTools.set(preview, result.tools)
+    }
+    return response
+  }
+  return handler
+}
+
+function registerTools(server: McpServer, owner?: string, ownerId?: string, clientName?: string, call?: string) {
   const ctx = createToolContext(owner, ownerId, clientName)
-  const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
   loadToolTargets(server)
   // Install the wrapper after loadToolTargets so it can read the canvas for each call.
   if (signalsEnabled()) {
@@ -80,21 +167,15 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
       },
     })
   }
-  // Reuse the normal registrations, including their access checks, argument schemas and write boundaries.
-  if (call && hasStaticMcpTools() && !signalsEnabled()) {
-    if (call === 'get_frame' || call === 'create_frame' || call === 'set_frame_html') {
-      registerFrameTools(server, ctx)
-      return server
-    }
-    if (call === 'edit_frame_html' || call === 'append_frame_html' || call === 'update_frame') {
-      registerFrameEditTools(server, ctx)
-      return server
-    }
-    if (call === 'get_frame_screenshot' || call === 'inspect_frame') {
-      registerInspectionTools(server, ctx)
-      return server
-    }
-  }
+  // Frequent reads still run their original loaders and authorization.
+  if (call === 'get_guide') return registerDiscoveryTools(server, ctx)
+  if (call === 'get_profile' || call === 'get_canvas' || call === 'list_canvases')
+    return registerCanvasTools(server, ctx)
+  if (call === 'get_frame' || call === 'create_frame' || call === 'set_frame_html')
+    return registerFrameTools(server, ctx)
+  if (call === 'edit_frame_html' || call === 'append_frame_html' || call === 'update_frame')
+    return registerFrameEditTools(server, ctx)
+  if (call === 'get_frame_screenshot' || call === 'inspect_frame') return registerInspectionTools(server, ctx)
   registerFramePreview(server)
 
   // Keep the order clients see in tools/list, including the two groups of frame tools.
@@ -117,6 +198,4 @@ export function buildMcpServer(owner?: string, ownerId?: string, clientName?: st
   registerInspectionTools(server, ctx)
   registerFrameEditTools(server, ctx)
   registerFrameLifecycleTools(server, ctx)
-
-  return server
 }

@@ -62,6 +62,11 @@ const OTHER_CANVAS = z
     'Another canvas to read instead of this one, by id: one the person you work for can view, such as a canvas they point you at as the style to follow. Leave it out for this canvas.',
   )
 
+const beginRewriteParameters = z.object({
+  frame_id: z.string(),
+  expected_updated_at: TOOL_SHAPES.set_frame_html.expected_updated_at,
+})
+
 /** Each shared tool's parameters, with the Doop Agent's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
@@ -81,7 +86,11 @@ const SHARED_PARAMETERS = {
       fit_to_content: FIT_ON.create,
     },
   }),
-  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame),
+  /* a run inspects one frame, the one it edits; checking many in a call is MCP's (tests/agentToolParity.test.ts) */
+  inspect_frame: residentParameters(TOOL_SHAPES.inspect_frame, {
+    omit: ['problems_only', 'frame_ids', 'page_id', 'after'],
+    required: ['frame_id'],
+  }),
   edit_frame_html: residentParameters(TOOL_SHAPES.edit_frame_html),
   set_frame_html: residentParameters(TOOL_SHAPES.set_frame_html, {
     describe: { html: DOCUMENT_HINT },
@@ -153,6 +162,7 @@ const SHARED_PARAMETERS = {
   get_page_insights: residentParameters(TOOL_SHAPES.get_page_insights),
   export_layer: residentParameters(TOOL_SHAPES.export_layer),
   list_frame_versions: residentParameters(TOOL_SHAPES.list_frame_versions),
+  search_frames: residentParameters(TOOL_SHAPES.search_frames),
   restore_frame_version: residentParameters(TOOL_SHAPES.restore_frame_version),
 } satisfies Record<SharedToolName, z.ZodObject>
 
@@ -203,7 +213,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'inspect_frame',
     description:
-      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults. It also inspects a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).",
+      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, children overflowing their containers (`overflow`), and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults. It also inspects a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.inspect_frame),
   },
   {
@@ -226,6 +236,12 @@ const TOOLS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'search_frames',
+    description:
+      "Find a text or a regular expression in the HTML of this canvas's frames without reading each one. Returns the frames that hold it, with each match and the text around it: use it to find where a raw color, a pixel size or a piece of copy is left. It searches each frame's own HTML as get_frame_html reads it; a component's markup and the token values are not in it.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.search_frames),
+  },
+  {
     name: 'edit_frame_html',
     description:
       "Exact find/replace in a frame's HTML — the change morphs into the live render. Use for small, targeted changes. old_str must occur exactly once. new_str must open and close as many <doop-use> and <template> tags as old_str does: an edit that leaves one unclosed is refused, so include the closing tags in the same edit or replace the whole instance.",
@@ -243,11 +259,7 @@ const TOOLS: Anthropic.Tool[] = [
     description:
       'Start an atomic full-frame rewrite. This creates an empty server-side draft and does not change the live frame. Follow with one or more append_frame_rewrite calls, then commit_frame_rewrite. ' +
       COMPOSE_CHECK,
-    input_schema: {
-      type: 'object',
-      properties: { frame_id: { type: 'string' } },
-      required: ['frame_id'],
-    },
+    input_schema: jsonSchemaOf(beginRewriteParameters),
   },
   {
     name: 'append_frame_rewrite',
@@ -532,6 +544,7 @@ export function toolsForRun(postHogConnected: boolean, allowNoChange: boolean) {
 const TOOL_PARAMETERS = new Map<string, z.ZodObject>(
   [
     ...Object.entries(SHARED_PARAMETERS),
+    ['begin_frame_rewrite', beginRewriteParameters] as const,
     ['list_frames', frameListParameters] as const,
     ['get_frame_images', frameImageParameters] as const,
     ['screenshot_frame', frameScreenshotParameters] as const,
