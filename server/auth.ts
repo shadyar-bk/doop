@@ -817,9 +817,9 @@ export async function getUserName(userId: string): Promise<string | undefined> {
    what actually locks a banned user's agent out, so it runs per MCP call */
 const banStates = new Map<string, { banned: boolean; at: number }>()
 
-export async function isBanned(userId: string): Promise<boolean> {
+export async function isBanned(userId: string, options?: { fresh: boolean }): Promise<boolean> {
   const cached = banStates.get(userId)
-  if (cached && Date.now() - cached.at < NAME_TTL_MS) return cached.banned
+  if (!options?.fresh && cached && Date.now() - cached.at < NAME_TTL_MS) return cached.banned
   const [row] = await db
     .select({ banned: authSchema.user.banned })
     .from(authSchema.user)
