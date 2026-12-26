@@ -17,7 +17,7 @@ import {
   saveComponent,
 } from './db/writes/componentRows.ts'
 import type { FrameSaves } from './db/writes/frameQueue.ts'
-import { assetsNamed, saveRow, syncAssetRefs } from './db/writes/frameRow.ts'
+import { assetsNamed, saveRow } from './db/writes/frameRow.ts'
 import { atRest, restingComponents, restingVersion, storesAs, type Resting } from './db/writes/restingHtml.ts'
 import { queueRowWrite } from './db/writes/rowQueue.ts'
 import { htmlLoaded } from './frameHtml.ts'
@@ -158,12 +158,11 @@ async function writeFrameRow(f: Frame, mustLand: boolean, saves: FrameSaves): Pr
   if (htmlLoaded(f) && frameMapOf(f) === prior) keepFrameMap(f, resting.map)
   const outline = outlineToFile(f, resting.html, restingComponents(f.canvasId))
   row.html = resting.html
-  await saveRow(row, outline)
+  const rendered = standing ? (assetsNamed(f.canvasId, standing).size ? standing.view : '') : html
+  await saveRow(row, outline, false, rendered)
   if (outline && f.updatedAt === row.updatedAt) keepOutline(f, outline)
   /* a save made while this one was in flight keeps the frame dirty */
   saves.stored(generation)
-  if (standing) await syncAssetRefs(f, assetsNamed(f.canvasId, standing).size ? standing.view : '')
-  else if (html !== undefined) await syncAssetRefs(f, html)
 }
 
 /** The map of a frame held as its references, when those are what its row stores: every
