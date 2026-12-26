@@ -5,7 +5,7 @@ import { noteFailedWrite, swallow } from './lifecycle.ts'
 export interface FrameSaves {
   /** the latest save not yet stored: another one after each save, none once stored or cancelled */
   generation: () => symbol | undefined
-  /** the row holds the frame as of this generation */
+  /** the row and its references have been stored for this generation */
   stored: (generation: symbol | undefined) => void
 }
 
@@ -29,8 +29,22 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
    copy, or reload the stored row over a newer one still being written. */
   const dirtyFrames = new Map<string, symbol>()
 
-  /** writes of a frame on their way to the database, counted */
-  const writesInFlight = new Map<string, number>()
+  // Keep the row and its reference replacement together. A failed write rejects
+  // its own caller but must let the next save of this frame proceed.
+  const writesInFlight = new Map<string, { canvasId: string; tail: Promise<void>; cancelled: boolean }>()
+
+  function inFrameOrder(id: string, canvasId: string, write: () => Promise<void>): Promise<void> {
+    const prior = writesInFlight.get(id)
+    const queue = prior && !prior.cancelled ? prior : { canvasId, tail: Promise.resolve(), cancelled: false }
+    const result = prior ? prior.tail.then(() => (queue.cancelled ? undefined : write())) : write()
+    const finish = () => {
+      if (writesInFlight.get(id)?.tail === settled) writesInFlight.delete(id)
+    }
+    const settled = result.then(finish, finish)
+    queue.tail = settled
+    writesInFlight.set(id, queue)
+    return result
+  }
 
   function markDirty(frameId: string) {
     dirtyFrames.set(frameId, Symbol())
@@ -66,17 +80,15 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   }
 
   async function writeFrame(f: Frame, mustLand = false) {
-    writesInFlight.set(f.id, (writesInFlight.get(f.id) ?? 0) + 1)
     try {
-      await writeFrameRow(f, mustLand, savesOf(f.id))
+      // A queued writer may see a newer generation when its turn arrives.
+      // Only that newer save can acknowledge it, even if both read the same HTML.
+      const saves = savesOf(f.id, dirtyFrames.get(f.id))
+      await inFrameOrder(f.id, f.canvasId, () => writeFrameRow(f, mustLand, saves))
     } catch (error) {
       /* not given up: the frame stays dirty, and the idle sweep writes it again (retryFrameWrite) */
       noteFailedWrite('frames', false)
       throw error
-    } finally {
-      const left = (writesInFlight.get(f.id) ?? 1) - 1
-      if (left > 0) writesInFlight.set(f.id, left)
-      else writesInFlight.delete(f.id)
     }
   }
 
@@ -94,15 +106,27 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   }
 
   function cancel(frameId: string) {
+    const queue = writesInFlight.get(frameId)
+    if (queue) queue.cancelled = true
     dirtyFrames.delete(frameId)
     clearTimeout(frameTimers.get(frameId))
     frameTimers.delete(frameId)
   }
 
-  const savesOf = (frameId: string): FrameSaves => ({
+  function cancelCanvas(canvasId: string) {
+    const pending: Promise<void>[] = []
+    for (const [id, queue] of writesInFlight) {
+      if (queue.canvasId !== canvasId) continue
+      cancel(id)
+      pending.push(queue.tail)
+    }
+    return Promise.all(pending)
+  }
+
+  const savesOf = (frameId: string, queued: symbol | undefined): FrameSaves => ({
     generation: () => dirtyFrames.get(frameId),
     stored: (generation) => {
-      if (dirtyFrames.get(frameId) === generation) dirtyFrames.delete(frameId)
+      if (queued === generation && dirtyFrames.get(frameId) === generation) dirtyFrames.delete(frameId)
     },
   })
 
@@ -119,14 +143,16 @@ export function createFrameQueue(writeFrameRow: FrameWriter) {
   }
 
   return {
+    inFrameOrder,
     saveFrameNow,
     queueFrameRow,
     writeFrame,
     frameWritePending,
     retryFrameWrite,
-    // A row may be clean while this save is still replacing its asset refs.
+    // Reference refreshes and deletes can run without a dirty frame.
     frameWriteBusy: (id: string) => dirtyFrames.has(id) || writesInFlight.has(id),
     cancel,
+    cancelCanvas,
     drain,
     dirtyCount: () => dirtyFrames.size,
     scheduled: () => frameTimers.size > 0,

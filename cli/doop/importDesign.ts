@@ -587,13 +587,13 @@ export async function importDesign(context: Context): Promise<Outcome> {
     const target = context.env.PAPER_MCP || paperSignedInTo(context.env) || PAPER_DEFAULT
     const refused = (error: unknown) => error instanceof CliError && error.exitCode === EXIT.auth
     const own = context.env.PAPER_TOKEN
-    const peer = await connectPeer(target, 'Paper', own || (await paperToken(context.env, target)))
+    const peer = await connectPeer(target, 'Paper', own || (await paperToken(context.env, target)), { readOnly: true })
       /* a kept token Paper no longer takes is renewed once before giving up */
       .catch(async (error: unknown) => {
         if (own || !refused(error)) throw error
         const renewed = await paperToken(context.env, target, true)
         if (!renewed) throw error
-        return connectPeer(target, 'Paper', renewed)
+        return connectPeer(target, 'Paper', renewed, { readOnly: true })
       })
       .catch((error: unknown) => {
         if (refused(error) && error instanceof CliError && target.startsWith('http'))

@@ -146,25 +146,30 @@ function timed<T>(what: string, call: Promise<T>): Promise<T> {
   return Promise.race([call, timeout]).finally(() => clearTimeout(timer))
 }
 
+function invocationCode(error: Error) {
+  return error.name === 'ActorInvocationError' && 'code' in error ? error.code : undefined
+}
+
 /** A failure on the way that may not happen again: a timeout or the transport. Anything the
  *  actor itself threw (a malformed command, the parse budget, a frame it cannot render whole,
  *  its storage) is the same every time, and is not retried. */
 function isTransient(error: unknown): boolean {
   if (!(error instanceof Error)) return false
-  if (error instanceof ActorCallTimeout) return true
+  // A lost reply takes precedence over any budget wording in the transport error.
+  if (error instanceof ActorCallTimeout || invocationCode(error) === 'outcome_unknown') return true
   if (
     /UnrenderableFrame|StorageError|ParseBudget|OtherFrameBudget|InvalidCommand|budget/i.test(
       `${error.name} ${error.message}`,
     )
   )
     return false
-  // A lost response body arrives without the underlying transport error.
-  // Reads can be repeated and run reuses its application request id.
-  if (error.name === 'ActorInvocationError' && 'code' in error && error.code === 'outcome_unknown') return true
   return /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|fetch failed|socket hang up|network|terminated|\b50[234]\b/i.test(
     `${error.name} ${error.message} ${String((error as { cause?: unknown }).cause ?? '')}`,
   )
 }
+
+/** The actor rejected the command before commit. The server can also run out of budget reading its reply. */
+export class ActorBudgetRefusal extends WorkBudgetError {}
 
 /** The actor's parse budget refusing a command (its `ParseBudgetError`, or the budget for the
  *  other frames a write looks into), as the server's own `WorkBudgetError`: the same wording to
@@ -180,16 +185,27 @@ function budgetRefusal(error: unknown, canvasId: string): WorkBudgetError | unde
         ? 'bytes'
         : undefined
   if (!reason) return undefined
-  return new WorkBudgetError(currentOperation()?.name ?? 'canvas write', canvasId, reason)
+  // The host reports actor_method_failed, surfaced by the control plane as actor_error.
+  const code = invocationCode(error)
+  const BudgetError = code === 'actor_error' || code === 'actor_method_failed' ? ActorBudgetRefusal : WorkBudgetError
+  return new BudgetError(currentOperation()?.name ?? 'canvas write', canvasId, reason)
 }
 
-async function withRetries<T>(what: string, call: () => Promise<T>): Promise<T> {
+async function withRetries<T>(
+  what: string,
+  call: () => Promise<T>,
+  beforeAttempt?: () => Promise<void>,
+  onTransient?: () => void,
+): Promise<T> {
   let failure: unknown
   for (let attempt = 0; attempt < RUN_ATTEMPTS; attempt++) {
+    // A timed-out check could otherwise dispatch after the next attempt was refused.
+    if (beforeAttempt) await beforeAttempt()
     try {
       return await timed(what, call())
     } catch (error) {
       if (!isTransient(error)) throw error
+      onTransient?.()
       failure = error
     }
   }
@@ -248,20 +264,34 @@ async function runAwaited(
 ): Promise<unknown> {
   const actor = actorFor(canvasId)
   const send = async (): Promise<RunResult> => {
+    let uncertain = false
     try {
       const { result } = await runResolvingLibraries(
         canvasId,
         dry as DryRunCommand & { library?: never },
         async (sent) => {
-          const result = await withRetries('run', () => actor.run(sent, settings, { requestId }))
+          const result = await withRetries(
+            'run',
+            () => actor.run(sent, settings, { requestId }),
+            given.type === 'append-frame-html' ? given.checkEdit : undefined,
+            () => {
+              uncertain = true
+            },
+          )
+          uncertain = false
           const answer = 'answer' in result ? result.answer : undefined
           return { ok: !answer || answer.ok, ...(answer && !answer.ok ? { refusal: answer.refusal } : {}), result }
         },
       )
       return result
     } catch (error) {
+      // A refused retry cannot tell us whether the previous attempt landed.
+      if (uncertain && !isTransient(error)) recoverLater(canvasId)
       /* it may have landed: memory is brought to the actor whatever became of the reply */
-      if (isTransient(error)) recoverLater(canvasId)
+      if (isTransient(error)) {
+        recoverLater(canvasId)
+        throw error
+      }
       throw budgetRefusal(error, canvasId) ?? error
     }
   }

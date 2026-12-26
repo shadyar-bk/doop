@@ -128,6 +128,55 @@ it('rejects an otherwise correct button rename that also resizes the screen', as
   expect(await check(1)).toBeTruthy()
 })
 
+describe('card text edits', () => {
+  function cards(label: string, description: string, price: string): CanvasState {
+    const screen = (name: string, texts: string[]) => {
+      const instances = texts.map((text, i) => ({
+        instance_id: `card${i}`,
+        component: 'Card',
+        component_id: 'card',
+        props: { text },
+        overridden_parts: [],
+      }))
+      return {
+        id: name,
+        name,
+        box: '{}',
+        instances,
+        html: instances
+          .map((i) => `<doop-use component="Card" id="${i.instance_id}" text="${i.props.text}"></doop-use>`)
+          .join(''),
+        composed: texts
+          .map((text, i) => copy('card', i, `<p>${text}</p><button class="btn">${label}</button>`))
+          .join(''),
+      }
+    }
+    return {
+      frames: [
+        screen('Home', [description, 'Live cursors', 'Agent ready']),
+        screen('Pricing', ['Free', price, 'Team']),
+      ],
+      components: [component('card', 'Card')],
+    }
+  }
+
+  const original = 'Everyone sees changes as they happpen.'
+  const before = cards('Learn more', original, '$24 a month')
+
+  it('requires the complete corrected sentence', async () => {
+    const check = (text: string) => task('typo').check(before, cards('Learn more', text, '$24 a month'), noLook)
+    expect(await check('Everyone sees changes as they happen.')).toBeUndefined()
+    expect(await check('as they happen.')).toBeTruthy()
+  })
+
+  it('rejects a changed price even when all six nested buttons were renamed', async () => {
+    const check = (price: string) =>
+      task('replace-in-copies').check(before, cards('Read more', original, price), noLook)
+    expect(await check('$24 a month')).toBeUndefined()
+    expect(await check('$42 a month')).toBeTruthy()
+  })
+})
+
 describe('deleting Icon', () => {
   const icon = component('icon', 'Icon')
   const card = component('card', 'Card')
@@ -155,5 +204,41 @@ describe('deleting Icon', () => {
     const moved = after()
     moved.frames[0]!.box = '{"width":1}'
     expect(await check(moved)).toBeTruthy()
+  })
+})
+
+describe('edits to one copy', () => {
+  function home(name: string, props: Record<string, string>, overridden_parts: string[] = []): CanvasState {
+    const id = 'c1'
+    const content = props.label ?? [props.title, props.text].join(' ')
+    const composed = `<div data-doop-instance="c" data-doop-id="${id}" data-name="${props.name ?? ''}">${content}</div>`
+    const instances = [{ instance_id: id, component: name, component_id: 'c', props, overridden_parts }]
+    const html = `<doop-use component="${name}" id="${id}"></doop-use>`
+    return {
+      frames: [{ id: 'home', name: 'Home', html, composed, instances, box: '{}' }],
+      components: [component('c', name)],
+    }
+  }
+
+  it('allows a rename with reordered properties but rejects losing the secondary tone', async () => {
+    const before = home('Button', { label: 'Book a demo', tone: 'ghost' })
+    const label = 'Talk to sales'
+    expect(await task('label').check(before, home('Button', { tone: 'ghost', label }), noLook)).toBeUndefined()
+    expect(await task('label').check(before, home('Button', { label }), noLook)).toBeTruthy()
+  })
+
+  it('allows a typo correction but rejects changing the title too', async () => {
+    const title = 'Fast sync'
+    const before = home('Card', { title, text: 'Everyone sees changes as they happpen.' })
+    const text = 'Everyone sees changes as they happen.'
+    expect(await task('typo').check(before, home('Card', { title, text }), noLook)).toBeUndefined()
+    expect(await task('typo').check(before, home('Card', { title: 'Other', text }), noLook)).toBeTruthy()
+  })
+
+  it('allows swapping the icon but rejects an extra part override', async () => {
+    const before = home('Icon', { name: 'bell' })
+    const mail = { name: 'mail' }
+    expect(await task('swap-icon').check(before, home('Icon', mail), noLook)).toBeUndefined()
+    expect(await task('swap-icon').check(before, home('Icon', mail, ['p1']), noLook)).toBeTruthy()
   })
 })

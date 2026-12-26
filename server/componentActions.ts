@@ -58,7 +58,8 @@ import { NOT_PLACED, placementsOf } from './componentPlacements.ts'
 import { instancesOf, usageOf } from './componentUsage.ts'
 import { RetryLaterError } from './retryLater.ts'
 import { store } from './store.ts'
-import { sourceHtml } from './frameCompose.ts'
+import { composedHtml, sourceHtml } from './frameCompose.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { readAgentFrame } from './framePatch.ts'
 import { mayPublishLibrary } from './workspaces.ts'
 
@@ -294,8 +295,20 @@ export function componentDetail(canvas: Canvas, def: ComponentDef, placements = 
  *  Nothing the canvas supplies is in it, the token block included (a frame stored before
  *  lean storage still carries one): agents write `var(--name)` and never the block. */
 export function compactFrameHtml(frame: Frame): string {
-  const read = readAgentFrame(frame)
-  return read ? read.html : sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
+  return readAgentFrame(frame)?.html ?? compactSource(frame)
+}
+
+function compactSource(frame: Frame): string {
+  return sourceHtml(frame.canvasId, compactDocument(frame.html, contextFor(frame.canvasId)))
+}
+
+/** A mapped read already gives get_frame both the compact source and the instance list. */
+export function frameForAgent(frame: Frame, expanded = false) {
+  const hasInstances = frame.html.includes(DOOP_ATTR.instance)
+  const read = hasInstances || !expanded ? readAgentFrame(frame) : undefined
+  const instances = hasInstances ? (read?.instances ?? describeInstances(frame.html, contextFor(frame.canvasId))) : []
+  const html = expanded ? composedHtml(frame.canvasId, frame.html) : (read?.html ?? compactSource(frame))
+  return { html, instances }
 }
 
 /**

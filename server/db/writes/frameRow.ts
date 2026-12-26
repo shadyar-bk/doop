@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { DOOP_ATTR } from '../../../shared/doopAttrs.ts'
 import type { FrameMap } from '../../../shared/frameMap.ts'
 import type { Frame } from '../../../shared/types.ts'
@@ -18,13 +18,33 @@ export async function saveRow(
   row: ReturnType<typeof frameRow>,
   outline: FrameOutline | undefined,
   sameText = false,
+  rendered?: string,
 ): Promise<void> {
   const values = { ...row, ...(outline ? outlineColumns(outline, row.updatedAt) : {}) }
   const { id: _id, createdAt: _createdAt, ...columns } = values
   const set = sameText && !outline ? { ...columns, outlineAt: outlineMovedTo(row.updatedAt) } : columns
   const write = db.insert(t.frames).values(values).onConflictDoUpdate({ target: t.frames.id, set })
-  if (outline) await writeOutlined(db, write.returning({ id: t.frames.id }), outline)
-  else await write
+  if (rendered === undefined) {
+    if (outline) await writeOutlined(db, write.returning({ id: t.frames.id }), outline)
+    else await write
+    return
+  }
+  // Keep unchanged links. The delete and insert sets must be disjoint within one statement.
+  const ids = JSON.stringify([...assetsShown(row.canvasId, rendered)])
+  const links = sql`
+    wanted AS (SELECT jsonb_array_elements_text(${ids}::jsonb) AS id),
+    removed AS (
+      DELETE FROM ${t.assetRefs} USING saved
+      WHERE frame_id = saved.id AND asset_id NOT IN (SELECT id FROM wanted)
+    ),
+    added AS (
+      insert into ${t.assetRefs} (frame_id, asset_id)
+      SELECT saved.id, wanted.id FROM saved CROSS JOIN wanted
+      ON CONFLICT DO NOTHING
+    )`
+  const saved = write.returning({ id: t.frames.id })
+  if (outline) await writeOutlined(db, saved, outline, sql`${links},`)
+  else await db.execute(sql`WITH saved AS ${saved}, ${links} SELECT id FROM saved`)
 }
 
 /* A frame's stored HTML is its source: an asset only a component's stylesheet names (a

@@ -580,6 +580,26 @@ describe.skipIf(!!sqliteUnavailable)('a component command run by the server and 
     expect(server.component.rev).toBe(badge.rev + 1)
   })
 
+  it.each([
+    ['Price $5', 'Price $5'],
+    ['Cost $& or $$', 'Cost $&amp; or $$'],
+    ["$` and $'", "$` and $'"],
+  ])('keeps component replacement text literal on both writers: %s', async (replace, stored) => {
+    const local = store.createCanvas('literal replacements', 'ada')
+    const def = createComponentFromHtml(local.id, { name: 'Badge', html: BADGE }, human).component
+    const input = { find: 'New', replace, expectedRev: def.rev }
+    const run = await bothHosts(
+      { type: 'update-component', component: def.id, input, by: human.name, libraryChecked: true },
+      { type: 'update-component', component: def.id, input, actor: human },
+      local.id,
+    )
+    expectSameWrites(run, local.id)
+    const { component } = run.server as { component: ComponentDef }
+    expect(component.rev).toBe(def.rev + 1)
+    expect(component.template).toContain(`>${stored}</b>`)
+    expect(run.rows.get(def.mainFrameId!)?.html).toContain(`>${stored}</b>`)
+  })
+
   it('carries a binding a rewrite left out, and says so, as the server does', async () => {
     const input = {
       html: '<span class="badge"><i class="badge-dot"></i><b class="badge-label">New</b><em class="badge-new">!</em></span>',

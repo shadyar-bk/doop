@@ -24,11 +24,12 @@ import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
 import { store } from '../server/store.ts'
 import { renderedHtml } from './rendered.ts'
 import * as propagation from '../server/propagation.ts'
-import { resolveActor, takeComponentIssues } from '../server/actions.ts'
+import { resolveActor, takeComponentIssues, updateFrame } from '../server/actions.ts'
 import { findComponent } from '../server/componentActions.ts'
 import { COPIES_STAY_PLAIN } from '../server/componentTools.ts'
 import { previewCombinations, previewDocument, previewFrame } from '../server/componentPreview.ts'
 import { activeComponents } from '../shared/components.ts'
+import { attrOf } from '../shared/componentEngine.ts'
 import selectorParser from 'postcss-selector-parser'
 import { resolveElement } from '../shared/elementIds.ts'
 import { elementIs } from '../shared/parse5Select.ts'
@@ -870,6 +871,78 @@ describe('an agent working with components', () => {
     expect(findComponent(canvas.id, 'B')!.rawCss).not.toContain('rotate: 90deg')
   })
 
+  it('keeps one edited copy of a pasted button’s styles on the main and its instances', async () => {
+    const { id: canvas_id } = newCanvas()
+    await button(canvas_id)
+    const target = { canvas_id, component: 'Box' }
+    const made = await call('create_component', {
+      canvas_id,
+      name: 'Box',
+      html: '<div class="box"><doop-use component="Button"></doop-use></div>',
+      css: '.box { display: flex }',
+    })
+    const frame = store.getFrame(made.data.main_frame_id)!
+    const selector = ':is([data-doop-carried-scope="paste"], [data-doop-carried-scope="paste"] *):is(.btn)'
+    const carried = `${selector} { color: red !important; padding: 5px; animation: pulse 1s }
+      @keyframes pulse { to { opacity: 0.5 } }
+      @media print { ${selector} { color: black } }`
+    const other = `[data-doop-carried-scope="other"] { animation: pulse 1s infinite }
+      @keyframes drift { to { opacity: 0.75 } }`
+    const html = frame.html
+      .replace('</head>', `<style data-doop-carried="">${carried}${other}</style></head>`)
+      .replace('class="btn"', 'class="btn" data-doop-carried-scope="paste"')
+      .replace(
+        '</body>',
+        `<button class="btn copy" data-doop-carried-scope="paste">Copy</button>
+          <p data-doop-carried-scope="other">Other</p>
+          <p data-doop-carried-scope="inline" style="animation: drift 1s infinite">Inline</p></body>`,
+      )
+    updateFrame(frame.id, { html }, resolveActor({ name: 'Designer', kind: 'user' }))
+    const read = async () => String((await call('get_component', target)).data.css)
+    const initial = await read()
+    expect(initial).toContain('color: red !important')
+    expect(initial).toContain('@keyframes pulse')
+    const css = initial
+      .replace('color: red !important; padding: 5px', 'color: blue')
+      .replace('opacity: 0.5', 'opacity: 0.25')
+    const save = async (sheet: string) => {
+      const result = await call('update_component', { ...target, css: sheet })
+      expect(result.isError).toBe(false)
+      return read()
+    }
+    const updated = await save(css)
+    expect(updated).toBe(css)
+    expect(await save(updated)).toBe(updated)
+
+    if (!screenshot.findBrowserPath()) return
+    const instance = await framed(canvas_id, '<doop-use component="Box"></doop-use>')
+    const styles = async (id: string) => {
+      const loaded = await screenshot.loadFramePage(store.getFrame(id)!)
+      try {
+        return await loaded.page.evaluate(() => {
+          const copy = document.querySelector('.copy')
+          return {
+            color: getComputedStyle(document.querySelector('.btn')!).color,
+            padding: copy && getComputedStyle(copy).paddingLeft,
+            opacities: [...document.querySelectorAll('p')].map((sibling) => {
+              const animation = sibling.getAnimations()[0]?.effect as KeyframeEffect | undefined
+              return animation?.getKeyframes().at(-1)?.opacity
+            }),
+          }
+        })
+      } finally {
+        await loaded.close()
+      }
+    }
+    const siblings = { padding: '5px', opacities: ['0.5', '0.75'] }
+    expect(await styles(frame.id)).toEqual({ color: 'rgb(0, 0, 255)', ...siblings })
+    expect((await styles(instance)).color).toBe('rgb(0, 0, 255)')
+    expect(await save('.box { display: flex }')).toBe('.box { display: flex }')
+    const later = '@keyframes drift{ to { opacity: 0.1 } }\n.box { animation: drift 1s }'
+    expect(await save(later)).toBe(later)
+    expect(await styles(frame.id)).toMatchObject(siblings)
+  })
+
   it('says where it could not read a component’s CSS past', async () => {
     const canvas = newCanvas()
     const made = await call('create_component', {
@@ -1094,6 +1167,51 @@ describe('rewriting a main', () => {
     { name: 'tone', type: 'enum', options: ['solid', 'ghost'] },
   ]
   const CARET = '<svg class="caret" data-doop-if="caret" viewBox="0 0 8 8"><path d="M0 2l4 4 4-4"></path></svg>'
+
+  it('keeps default variant attributes on the main and out of the reusable template', async () => {
+    const canvas = newCanvas()
+    const props = [...PROPS, { name: 'caret', type: 'boolean', default: 'true' }]
+    const { data } = await call('create_component', {
+      canvas_id: canvas.id,
+      name: 'Button',
+      html: `<button data-kind="action"><span data-doop-prop="label" data-tone="label">Go</span>${CARET}</button>`,
+      props,
+    })
+    const page = await framed(canvas.id, '<doop-use component="Button"></doop-use>')
+    const pinned = await framed(canvas.id, '<doop-use component="Button" tone="solid"></doop-use>')
+    const root = (frameId: string) => resolveElement(parse(renderedHtml(frameId)), 'body > button')!
+    const template = () => findComponent(canvas.id, 'Button')!.template
+    function check(tone: string) {
+      const main = root(data.main_frame_id)
+      const instance = root(page)
+      expect(attrOf(main, 'data-tone')).toBe(tone)
+      expect(attrOf(instance, 'data-tone')).toBe(tone)
+      expect(attrOf(root(pinned), 'data-tone')).toBe('solid')
+      expect(attrOf(main, 'data-caret')).toBe(attrOf(instance, 'data-caret'))
+      expect(template()).not.toMatch(/<button [^>]*data-(tone|caret)=/)
+    }
+    check('solid')
+    const updated = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      props: [
+        { name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'ghost' },
+        { name: 'caret', type: 'boolean', default: 'false' },
+      ],
+    })
+    expect(updated.data.rev).toBe(2)
+    check('ghost')
+
+    for (const props of [[{ name: 'size', type: 'enum', options: ['sm', 'lg'] }], []]) {
+      await call('update_component', { canvas_id: canvas.id, component: 'Button', props })
+      const main = root(data.main_frame_id)
+      expect(attrOf(main, 'data-tone')).toBeUndefined()
+      expect(attrOf(main, 'data-size')).toBe(props.length ? 'sm' : undefined)
+      expect(attrOf(main, 'data-kind')).toBe('action')
+      expect(template()).toContain('data-tone="label"')
+      expect(template()).not.toMatch(/<button [^>]*data-(tone|size|caret)=/)
+    }
+  })
 
   async function kitButton(canvasId: string) {
     const made = await call('create_components', {

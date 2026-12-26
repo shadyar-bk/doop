@@ -1119,8 +1119,10 @@ type DryRunStreamCommand =
     | ({
           type: "append-frame-html"
           frameId: string
+          ifUpdatedAt?: number
           chunk: string
           actor: DryRunStreamWriter
+          streamId?: string
           start?: boolean
           done?: boolean
           inline?: InlineSurface
@@ -1139,6 +1141,8 @@ type DryRunStreamCommand =
           stream?: DryRunStream | null
       } & DryRunLibraryFields)
 type DryRunStreamWriter = {
+    agentKey?: string
+    streamId?: string
     name: string
     kind?: "user" | "agent"
     color?: string

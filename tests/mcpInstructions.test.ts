@@ -65,3 +65,28 @@ describe('get_guide', () => {
     expect(guideFor('images', lines)).not.toContain(lines[0])
   })
 })
+
+it('points to compact reads, targeted edits and visual review', async () => {
+  const client = await connect()
+  try {
+    const names = (await client.listTools()).tools.map(({ name }) => name)
+    for (const name of ['get_canvas', 'edit_frame_html', 'update_frame', 'get_frame_screenshot', 'inspect_frame']) {
+      expect(INSTRUCTIONS).toContain(name)
+      expect(names).toContain(name)
+    }
+    expect(INSTRUCTIONS).toContain('view="pages"')
+    expect(INSTRUCTIONS).toContain('"layout"')
+    expect(INSTRUCTIONS).toContain('HUMAN FEEDBACK')
+    expect(INSTRUCTIONS.length).toBeLessThan(1300)
+  } finally {
+    await client.close()
+  }
+})
+
+it('compacts data only and keeps literal whitespace and separate review notes', async () => {
+  const { text, textWithNudge } = await import('../server/mcp/responses.ts')
+  const data = { frame: { html: '<pre>one  two\n  three</pre>', tags: ['a', 'b'] } }
+  expect(text(data).content[0]?.text).toBe(JSON.stringify(data))
+  expect(text(data.frame.html).content[0]?.text).toBe(data.frame.html)
+  expect(textWithNudge(data, 'Review').content.map((item) => item.text)).toEqual([JSON.stringify(data), 'Review'])
+})

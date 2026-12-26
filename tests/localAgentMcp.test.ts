@@ -17,7 +17,7 @@ vi.mock('../server/store.ts', () => ({
 }))
 
 import { handleLocalAgentMcp } from '../server/localAgent.ts'
-import { localAgentRuns } from '../server/localAgentRuns.ts'
+import { localAgentRuns, type LocalHarnessRequest } from '../server/localAgentRuns.ts'
 
 let server: HttpServer
 let origin: string
@@ -38,7 +38,7 @@ afterAll(async () => {
 
 describe('per-run MCP transport', () => {
   it('supports the real MCP handshake, tool listing and screenshot content without account credentials', async () => {
-    const execute = vi.fn(async () => ({
+    const execute = vi.fn<LocalHarnessRequest['execute']>(async () => ({
       type: 'tool_result' as const,
       tool_use_id: 'tool',
       content: [
@@ -73,6 +73,7 @@ describe('per-run MCP transport', () => {
       body: '{}',
     })
     expect(denied.status).toBe(403)
+    expect((await fetch(endpoint, { headers: { Authorization: `Bearer ${job.token}` } })).status).toBe(405)
     const client = new Client({ name: 'test-cli', version: '1.0.0' })
     await client.connect(
       new StreamableHTTPClientTransport(endpoint, {
@@ -83,6 +84,12 @@ describe('per-run MCP transport', () => {
     const shot = await client.callTool({ name: 'screenshot_frame', arguments: { frame_id: 'frame-a' } })
     expect(shot.content).toEqual([{ type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }])
     expect(execute).toHaveBeenCalledOnce()
+    execute.mockResolvedValueOnce({ type: 'tool_result', tool_use_id: 'tool', content: 'failed', is_error: true })
+    expect(await client.callTool({ name: 'screenshot_frame' })).toMatchObject({
+      content: [{ type: 'text', text: 'failed' }],
+      isError: true,
+    })
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ input: {} }))
     await client.close()
     await localAgentRuns.finish(job.id, 'alice', 'desktop', { success: true, text: 'Verified' })
     expect((await result).success).toBe(true)

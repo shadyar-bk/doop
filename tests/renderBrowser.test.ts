@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Browser } from 'puppeteer-core'
 import {
   RenderGate,
@@ -17,8 +17,12 @@ import { renderedHeight } from '../server/renderLimits.ts'
    These tests drive the renderer's lifecycle against fake browsers that
    stall the way that one did. */
 
-const never = () => new Promise<never>(() => {})
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
+const never = () => new Promise<never>(() => {})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const FAST: Partial<RendererTuning> = {
   maxConcurrent: 4,
@@ -224,11 +228,17 @@ describe('a healthy browser', () => {
   })
 
   it('closes a page held past its lease and gives the slot back', async () => {
+    vi.useFakeTimers()
     const browser = fakeBrowser('ok')
     const { renderer, log } = rig([browser], { leaseMs: 30, maxConcurrent: 1 })
 
     await renderer.openPage() /* never closed by its caller */
-    const next = await renderer.openPage()
+    const waiting = renderer.openPage()
+    await vi.advanceTimersByTimeAsync(29)
+    expect(log.warn).not.toHaveBeenCalled()
+    expect(renderer.status()).toMatchObject({ active: 1, queued: 1 })
+    await vi.advanceTimersByTimeAsync(1)
+    const next = await waiting
 
     expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/outlived its 30ms lease/))
     expect(browser.contextsOpen).toBe(1)
@@ -256,6 +266,7 @@ describe('a page that will not close', () => {
 
 describe('a remote browser', () => {
   it('is closed once it has had no page for its idle time, and the next page connects afresh', async () => {
+    vi.useFakeTimers()
     const first = fakeBrowser('first', { remote: true })
     const second = fakeBrowser('second', { remote: true })
     const { renderer, launch } = rig([first, second], { idleCloseMs: 30 })
@@ -263,11 +274,13 @@ describe('a remote browser', () => {
     const a = await renderer.openPage()
     await a.close()
     const b = await renderer.openPage()
-    await tick(50)
+    await vi.advanceTimersByTimeAsync(50)
     /* a page is open: the idle clock does not run */
     expect(first.close).not.toHaveBeenCalled()
     await b.close()
-    await tick(50)
+    await vi.advanceTimersByTimeAsync(29)
+    expect(first.close).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
     expect(first.close).toHaveBeenCalled()
 
     const c = await renderer.openPage()
@@ -422,12 +435,14 @@ describe('a pool of browsers', () => {
   })
 
   it('paces its launches to the provider’s rate', async () => {
+    vi.useFakeTimers()
     const { renderer, launch } = rig(names(3), { ...onePageEach, maxLaunchesPerWindow: 2, launchWindowMs: 60 })
 
     const opening = Promise.all([renderer.openPage(), renderer.openPage(), renderer.openPage()])
-    await tick(20)
+    await vi.advanceTimersByTimeAsync(59)
     expect(launch).toHaveBeenCalledTimes(2)
 
+    await vi.advanceTimersByTimeAsync(1)
     const handles = await opening
     expect(launch).toHaveBeenCalledTimes(3)
     expect(handles.map((h) => label(h.page))).toEqual(['b1', 'b2', 'b3'])
@@ -435,6 +450,7 @@ describe('a pool of browsers', () => {
   })
 
   it('counts its launches from when they really started, so a late timer does not bunch them up', async () => {
+    vi.useFakeTimers()
     const pacing = { maxConcurrent: 5, maxBrowsers: 5, maxPagesPerBrowserAtOnce: 1 }
     const browsers = names(5)
     let clock = 0
@@ -451,17 +467,19 @@ describe('a pool of browsers', () => {
     })
 
     const opening = Promise.all(Array.from({ length: 5 }, () => renderer.openPage()))
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(startedAt).toEqual([0, 0])
 
     clock = 90 /* the timers due at 60 fire late */
-    await tick(80)
+    await vi.advanceTimersByTimeAsync(60)
     expect(startedAt).toEqual([0, 0, 90, 90])
-    await tick(60)
+    clock = 149
+    await vi.advanceTimersByTimeAsync(59)
     /* the fifth was due at 120 by the first count; two launches at 90 put it at 150 */
     expect(startedAt).toEqual([0, 0, 90, 90])
 
     clock = 150
+    await vi.advanceTimersByTimeAsync(1)
     const handles = await opening
     expect(startedAt).toEqual([0, 0, 90, 90, 150])
     await Promise.all(handles.map((h) => h.close()))
@@ -508,13 +526,8 @@ describe('RenderGate', () => {
     const gate = new RenderGate(tuning)
     const a = await gate.acquire('interactive')
     await gate.acquire('interactive')
-    let admitted = false
-    const waiting = gate.acquire('interactive').then((release) => {
-      admitted = true
-      return release
-    })
-    await tick()
-    expect(admitted).toBe(false)
+    const waiting = gate.acquire('interactive')
+    expect(gate.stats).toMatchObject({ active: 2, queued: 1 })
 
     a()
     a() /* releasing twice frees one slot, not two */
@@ -524,48 +537,56 @@ describe('RenderGate', () => {
 
   it('keeps background work to its share', async () => {
     const gate = new RenderGate(tuning)
-    await gate.acquire('background')
-    let second = false
-    void gate
-      .acquire('background')
-      .then(() => (second = true))
-      .catch(() => {}) /* refused by the queue timeout after the test */
-    await tick()
+    const first = await gate.acquire('background')
+    const second = gate.acquire('background')
+    const interactive = await gate.acquire('interactive')
+    expect(gate.stats).toEqual({ active: 2, background: 1, queued: 1 })
 
-    expect(second).toBe(false)
-    await gate.acquire('interactive') /* the other slot is still open to people */
-    expect(gate.stats.active).toBe(2)
+    first()
+    const release = await second
+    expect(gate.stats).toEqual({ active: 2, background: 1, queued: 0 })
+    release()
+    interactive()
   })
 
   it('serves a waiting agent before a waiting thumbnail', async () => {
     const gate = new RenderGate({ ...tuning, maxBackground: 2 })
     const first = await gate.acquire('interactive')
-    await gate.acquire('interactive')
-    const order: string[] = []
-    void gate
-      .acquire('background')
-      .then(() => order.push('background'))
-      .catch(() => {})
-    void gate
-      .acquire('interactive')
-      .then(() => order.push('interactive'))
-      .catch(() => {})
-    await tick()
+    const second = await gate.acquire('interactive')
+    const thumbnail = gate.acquire('background')
+    const agent = gate.acquire('interactive')
 
     first()
-    await tick()
-    expect(order).toEqual(['interactive'])
+    expect(gate.stats).toEqual({ active: 2, background: 0, queued: 1 })
+    const releaseAgent = await agent
+    releaseAgent()
+    const releaseThumbnail = await thumbnail
+    expect(gate.stats).toEqual({ active: 2, background: 1, queued: 0 })
+    releaseThumbnail()
+    second()
   })
 
   it('refuses when the queue is full, and when a slot does not free up in time', async () => {
+    vi.useFakeTimers()
     const gate = new RenderGate(tuning)
-    await gate.acquire('interactive')
-    await gate.acquire('interactive')
-    const timedOut = gate.acquire('interactive')
-    void gate.acquire('interactive').catch(() => {})
+    const first = await gate.acquire('interactive')
+    const second = await gate.acquire('interactive')
+    const expired = Promise.all([
+      expect(gate.acquire('interactive')).rejects.toThrow(/no render slot within 100ms/),
+      expect(gate.acquire('interactive')).rejects.toBeInstanceOf(RendererBusyError),
+    ])
 
-    await expect(gate.acquire('interactive')).rejects.toBeInstanceOf(RendererBusyError)
-    await expect(timedOut).rejects.toThrow(/no render slot within 100ms/)
+    const refused = gate.acquire('interactive')
+    await expect(refused).rejects.toBeInstanceOf(RendererBusyError)
+    await expect(refused).rejects.toThrow(/2 renders already queued/)
+    await vi.advanceTimersByTimeAsync(99)
+    expect(gate.stats.queued).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await expired
+    expect(gate.stats.queued).toBe(0)
+    first()
+    second()
+    expect(gate.stats.active).toBe(0)
   })
 })
 

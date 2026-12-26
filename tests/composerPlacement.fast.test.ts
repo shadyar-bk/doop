@@ -37,6 +37,18 @@ describe('placeComposer', () => {
     expect(tr).toBeLessThanOrEqual(375)
   })
 
+  it('gives up edge space before clipping a composer that fits between docked panels', () => {
+    const left = 260
+    for (let width = 240; width < 252; width++) {
+      const right = left + width
+      for (const x of [left + 120, right - 100]) {
+        const [start, end] = span(x, placeComposer(x, left, right))
+        expect(start).toBeGreaterThanOrEqual(left)
+        expect(end).toBeLessThanOrEqual(right)
+      }
+    }
+  })
+
   it('never slides the box off the far edge when the stage is narrower than the box', () => {
     const tiny = placeComposer(100, 0, 200)
     const [l] = span(100, tiny)

@@ -164,8 +164,12 @@ it('over MCP', async () => {
   const created = await tool('create_frame', { canvas_id: canvas.id, name: 'Mcp', html: screen('Made') })
   const id = /\\"id\\":\s*\\"([\w-]+)\\"/.exec(created)![1]!
   await tool('set_frame_html', { frame_id: id, html: plain('Set') })
-  expect((await frameNow(id)).html).toContain('<h1>Set</h1>')
-  expect(await tool('set_frame_html', { frame_id: id, html: screen('Set again') })).not.toContain('REUSE')
+  const latest = await frameNow(id)
+  expect(latest.html).toContain('<h1>Set</h1>')
+  const expected_updated_at = new Date(latest.updatedAt).toISOString()
+  expect(await tool('set_frame_html', { frame_id: id, html: screen('Set again'), expected_updated_at })).not.toContain(
+    'REUSE',
+  )
   expect((await frameNow(id)).html).toContain('<h1>Set again</h1>')
 })
 
@@ -247,8 +251,10 @@ it('instances placed in it, changed and cut loose', async () => {
 })
 
 it.each([
+  ['small frame', '<html><body><h1>Properties</h1></body></html>'],
   ['little of it components', plain('Properties')],
   ['nearly all of it components', screen('Properties')],
+  ['components with a plain sibling', screen('Properties', '<aside>Keep me</aside>')],
 ])(
   'properties of instances set in the editor, and one cut loose: %s',
   async (_kind, html) => {
@@ -300,6 +306,7 @@ it.each([
     expect((await send(set.command)).answer).toMatchObject({ kind: 'repeated', changed: true })
     expect((await send(change)).answer).toMatchObject({ kind: 'conflict' })
     expect(await labels()).toEqual(['changed', 'second'])
+    if (html.includes('<aside>')) expect((await frameNow(id)).html).toContain('<aside>Keep me</aside>')
     const undo = { type: 'reverse-component-property', targetRequestId: set.command.requestId }
     expect((await send(undo)).answer).toMatchObject(committed)
     expect(await labels()).toEqual(['first', 'second'])

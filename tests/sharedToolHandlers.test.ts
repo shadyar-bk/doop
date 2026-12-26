@@ -1,3 +1,4 @@
+import type { FrameInspection } from '../server/screenshot.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -96,6 +97,48 @@ beforeEach(async () => {
 afterEach(async () => {
   store.canvases.delete(canvasId)
   await close()
+})
+
+describe.each([
+  ['MCP', overMcp],
+  ['resident', inRun],
+] as const)('inspection via %s', (_, call) => {
+  it.each(['resize', 'same width', 'resize back', 'approval only'])(
+    'keeps the rendered version on %s',
+    async (edit) => {
+      const screenshot = await import('../server/screenshot.ts')
+      const inspect = () => call('inspect_frame', { frame_id: frameId })
+      const nextHtml = edit === 'approval only' ? html : html.replace('hi', 'ok')
+      const nextWidth = edit === 'resize' ? 420 : 390
+      let first = true
+      const render = vi.spyOn(screenshot, 'inspectFrame').mockImplementation(async (frame) => {
+        await Promise.resolve()
+        if (first) {
+          first = false
+          if (edit === 'resize back') actions.updateFrame(frameId, { width: 420 }, actor())
+          if (edit !== 'approval only') actions.updateFrame(frameId, { html: nextHtml, width: nextWidth }, actor())
+          actions.setFrameApproval(frameId, true, { id: OWNER, name: 'Reviewer' })
+        }
+        return { document: { width: frame.width, title: frame.html } } as FrameInspection
+      })
+      try {
+        const pending = await inspect()
+        const fresh = await inspect()
+        expect(fresh.body).toMatchObject({
+          document: { width: nextWidth, title: nextHtml },
+          approvalStatus: 'ready_for_dev',
+          ...(call === inRun && { approval: store.getFrame(frameId)!.approval }),
+        })
+        expect(pending.body).toMatchObject({
+          document: { width: 390, title: html },
+          approvalStatus: 'draft',
+          ...(call === inRun && { approval: null }),
+        })
+      } finally {
+        render.mockRestore()
+      }
+    },
+  )
 })
 
 describe('MCP status across a pause', () => {

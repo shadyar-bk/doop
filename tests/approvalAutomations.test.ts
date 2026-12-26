@@ -29,6 +29,7 @@ import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Automation, Step } from '../shared/automations.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 
+const workflowChecks = vi.hoisted(() => [] as unknown[])
 const sqlQueries = vi.hoisted(() => [] as string[])
 
 vi.mock('../server/db/index.ts', async () => {
@@ -39,7 +40,10 @@ vi.mock('../server/db/index.ts', async () => {
     db: drizzle(await migratedPglite(), {
       schema,
       logger: {
-        logQuery: (query: string) => {
+        logQuery: (query: string, params: unknown[]) => {
+          // Only the queue's unbounded run lookup, not the later check under the row lock.
+          if (query.includes('from "automation_runs"') && params.length === 2 && params[1] === 'running')
+            workflowChecks.push(params[0])
           sqlQueries.push(query)
         },
       },
@@ -154,6 +158,37 @@ async function runs(id: string) {
 async function rawRun(id: string) {
   return (await db.select().from(automationRuns).where(eq(automationRuns.automationId, id)))[0]!
 }
+
+it('discovers workflows in one read even when only schedules are enabled', async () => {
+  const scheduled = await workflow()
+  await db
+    .update(automations)
+    .set({ trigger: { type: 'schedule' } })
+    .where(eq(automations.id, scheduled.id))
+  sqlQueries.length = 0
+  await tickWorkflows()
+  expect(sqlQueries).toHaveLength(1)
+})
+
+it('checks running workflows first, including disabled ones, and checks overlapping approvals once', async () => {
+  const waiting = await workflow()
+  const running = await workflow()
+  const disabled = await workflow()
+  await db.update(automations).set({ enabled: false }).where(eq(automations.id, disabled.id))
+  await db.insert(automationRuns).values(
+    [running, disabled].map(({ id }) => ({
+      id,
+      automationId: id,
+      startedAt: Date.now(),
+      status: 'running',
+      leaseUntil: Date.now() + 60_000,
+    })),
+  )
+  workflowChecks.length = 0
+  await tickWorkflows()
+  expect(workflowChecks.slice(0, 2)).toEqual(expect.arrayContaining([running.id, disabled.id]))
+  expect(workflowChecks.slice(2)).toEqual([waiting.id])
+})
 
 it('batches only approved designs, posts once, and keeps receipts when run history is removed', async () => {
   const a = await workflow()
@@ -503,4 +538,34 @@ it('bounds concurrent workflow delivery requests', async () => {
   }
   expect(peak).toBe(4)
   expect(sent).toHaveLength(8)
+})
+
+it('reads only the latest summary and pages run history in one owner-scoped read', async () => {
+  const a = await workflow()
+  expect(await runs(a.id)).toEqual([])
+  await db.insert(automationRuns).values(
+    Array.from({ length: 100 }, (_, i) => ({
+      id: `run-${i}`,
+      automationId: a.id,
+      startedAt: i + 1,
+      status: 'ok',
+      summary: `Result ${i}`,
+      state: { steps: [], sources: [], stepIndex: 0, summaries: [], links: [], briefs: ['x'.repeat(1024)] },
+    })),
+  )
+  sqlQueries.length = 0
+  const updated = await updateAutomation(owner.id, a.id, { name: 'Renamed' })
+  expect(updated).toMatchObject({ lastRun: { id: 'run-99', summary: 'Result 99' } })
+  const summary = sqlQueries.find((query) => query.includes('from "automation_runs"'))
+  sqlQueries.length = 0
+  const page = await runs(a.id)
+  expect(page).toHaveLength(20)
+  expect(page[0]?.id).toBe('run-99')
+  expect(sqlQueries).toHaveLength(1)
+  expect(sqlQueries[0]).not.toMatch(/"state"|"lease_until"|"steps"/)
+  expect(summary).toMatch(/distinct on|limit/i)
+  expect(summary).not.toMatch(/"state"|"lease_until"/)
+  expect((await listRuns(owner.id, a.id, page.at(-1)!.startedAt))?.[0]?.id).toBe('run-79')
+  expect(await listRuns(owner.id, a.id, 1)).toEqual([])
+  expect(await listRuns('another-owner', a.id)).toBeUndefined()
 })
