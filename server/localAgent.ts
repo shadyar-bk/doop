@@ -171,5 +171,7 @@ export async function handleLocalAgentMcp(req: Request<{ id: string }>, res: Res
     res.status(403).json({ error: 'Local run unavailable' })
     return
   }
-  return serveAgentMcp(req, res, run.request.tools, (name, input) => localAgentRuns.execute(id, token, name, input, canExecute))
+  return serveAgentMcp(req, res, run.request.tools, (name, input) =>
+    localAgentRuns.execute(id, token, name, input, canExecute),
+  )
 }
