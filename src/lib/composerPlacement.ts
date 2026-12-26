@@ -27,11 +27,14 @@ export function placeComposer(x: number, left: number, right: number): ComposerP
   const roomLeft = x - left
   if (roomRight >= need) return { side: 'right', shift: 0 }
   if (roomLeft >= need) return { side: 'left', shift: 0 }
+  /* Keep only as much margin as the stage can spare when the box fits. */
+  const spare = right - left - COMPOSER_WIDTH
+  const margin = spare < 0 ? EDGE_MARGIN : Math.min(EDGE_MARGIN, spare)
   if (roomRight >= roomLeft) {
     /* overflowing the right edge: slide left, but never past the left edge */
-    const overflow = x + COMPOSER_GAP + COMPOSER_WIDTH + EDGE_MARGIN - right
-    return { side: 'right', shift: -Math.min(overflow, Math.max(0, x + COMPOSER_GAP - left - EDGE_MARGIN)) }
+    const overflow = x + COMPOSER_GAP + COMPOSER_WIDTH + margin - right
+    return { side: 'right', shift: -Math.min(overflow, Math.max(0, x + COMPOSER_GAP - left - margin)) }
   }
-  const underflow = left + EDGE_MARGIN - (x - COMPOSER_GAP - COMPOSER_WIDTH)
-  return { side: 'left', shift: Math.min(underflow, Math.max(0, right - EDGE_MARGIN - (x - COMPOSER_GAP))) }
+  const underflow = left + margin - (x - COMPOSER_GAP - COMPOSER_WIDTH)
+  return { side: 'left', shift: Math.min(underflow, Math.max(0, right - margin - (x - COMPOSER_GAP))) }
 }
