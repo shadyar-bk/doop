@@ -1870,6 +1870,8 @@ function sizesOnly(library: DryRunLibraryEffects | undefined): DryRunLibraryEffe
 
 /** Who streams (shared/types.ts `Actor`): the room's attribution, a name at least. */
 export type DryRunStreamWriter = {
+  agentKey?: string
+  streamId?: string
   name: string
   kind?: 'user' | 'agent'
   color?: string
@@ -1924,6 +1926,7 @@ export type DryRunStreamCommand =
       frameId: string
       chunk: string
       actor: DryRunStreamWriter
+      streamId?: string
       start?: boolean
       done?: boolean
       inline?: InlineSurface
