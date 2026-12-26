@@ -273,11 +273,21 @@ export type AppendFrameHtmlCommand = {
 /** An idle stream settled: its frame's whole-document pass and its close (actions.settleStream).
  *  `lastActivity`: when the stream was found idle, it had last received a chunk then; one that
  *  has received one since, or been begun again, is left open (answered false). */
-export type SettleStreamCommand = { type: 'settle-stream'; frameId: string; lastActivity: number }
+export type SettleStreamCommand = {
+  type: 'settle-stream'
+  frameId: string
+  lastActivity: number
+  current?: () => boolean
+}
 
 /** A stream closed without settling, once its settling failed (actions.closeStream); only the
  *  stream found idle, as `settle-stream`. */
-export type CloseStreamCommand = { type: 'close-stream'; frameId: string; lastActivity: number }
+export type CloseStreamCommand = {
+  type: 'close-stream'
+  frameId: string
+  lastActivity: number
+  current?: () => boolean
+}
 
 /** Design tokens added (actions.createTokens): each entry as an agent or the panel sent it,
  *  checked by the host, one result per entry. Answers the results and the canvas's tokens as
@@ -739,8 +749,13 @@ const local = {
   'write-frame': (canvasId, command) => saveLocally(canvasId, command),
   'append-frame-html': (canvasId, command) => appendLocally(canvasId, command),
   'settle-stream': (_canvasId, command) =>
-    settleWithWorker(command, () => actions.settleStream(command.frameId, command.lastActivity)),
-  'close-stream': (_canvasId, command) => actions.closeStream(command.frameId, command.lastActivity),
+    command.current && !command.current()
+      ? false
+      : settleWithWorker(command, () =>
+          command.current && !command.current() ? false : actions.settleStream(command.frameId, command.lastActivity),
+        ),
+  'close-stream': (_canvasId, command) =>
+    command.current && !command.current() ? false : actions.closeStream(command.frameId, command.lastActivity),
   /* the tokens are read in the same step as the write, so no other write can come between */
   'create-tokens': (canvasId, command) =>
     withTokenRestyles(canvasId, { ...command, by: command.actor.name }, (prepared) => {
@@ -856,6 +871,9 @@ export function runCanvasWrite<const C extends CanvasWrite>(
        a revision: the canvas's components' earlier revisions are read first, once */
     const revisions = store.revisionsGate(canvasId)
     if (revisions) return revisions.then(() => runCanvasWrite(canvasId, command))
+    // A new stream can reuse the old timestamp while a revision read is pending.
+    if ((command.type === 'settle-stream' || command.type === 'close-stream') && command.current && !command.current())
+      return Promise.resolve(false as CanvasWriteResult<C>)
     /* made on an actor by the operation still running: its actor is followed and seeded once
        that commits, and written from then on, never here */
     const onActor = isActorCanvas(canvasId)
@@ -1299,21 +1317,21 @@ export async function settleIdleStreams(now = Date.now()): Promise<void> {
   }
 }
 
-async function settleOne({ frameId, canvasId, lastActivity }: actions.IdleStream, now: number) {
+async function settleOne({ frameId, canvasId, lastActivity, current }: actions.IdleStream, now: number) {
   const failed = failedSettles.get(frameId)
   if (failed?.lastActivity === lastActivity && now < failed.retryAt) return
   /* a frame that is gone has no canvas to route by; its stream only closes */
   const route = canvasId ?? ''
   try {
     await runOperation(`settle stream of frame ${frameId}`, canvasId, () =>
-      runCanvasWrite(route, { type: 'settle-stream', frameId, lastActivity }),
+      runCanvasWrite(route, { type: 'settle-stream', frameId, lastActivity, current }),
     )
     failedSettles.delete(frameId)
   } catch (error) {
     if (error instanceof WorkBudgetError) {
       failedSettles.delete(frameId)
       console.error(`[streams] ${error.message}`)
-      return closeUnsettled(frameId, canvasId, lastActivity, 'its settling ran out of work budget')
+      return closeUnsettled(frameId, canvasId, lastActivity, current, 'its settling ran out of work budget')
     }
     const attempts = failed?.lastActivity === lastActivity ? failed.attempts + 1 : 1
     if (attempts === 1) console.error(`[streams] settling the stream of frame ${frameId} failed`, error)
@@ -1323,15 +1341,21 @@ async function settleOne({ frameId, canvasId, lastActivity }: actions.IdleStream
       return
     }
     failedSettles.delete(frameId)
-    return closeUnsettled(frameId, canvasId, lastActivity, `its settling failed ${attempts} times`)
+    return closeUnsettled(frameId, canvasId, lastActivity, current, `its settling failed ${attempts} times`)
   }
 }
 
 /** Close a stream without settling it; never throws, whatever goes wrong. */
-async function closeUnsettled(frameId: string, canvasId: string | undefined, lastActivity: number, why: string) {
+async function closeUnsettled(
+  frameId: string,
+  canvasId: string | undefined,
+  lastActivity: number,
+  current: () => boolean,
+  why: string,
+) {
   try {
     const closed = await runOperation(`close stream of frame ${frameId}`, canvasId, () =>
-      runCanvasWrite(canvasId ?? '', { type: 'close-stream', frameId, lastActivity }),
+      runCanvasWrite(canvasId ?? '', { type: 'close-stream', frameId, lastActivity, current }),
     )
     if (closed) console.error(`[streams] closed the stream of frame ${frameId} unsettled: ${why}`)
   } catch (error) {
