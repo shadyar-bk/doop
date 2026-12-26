@@ -75,12 +75,23 @@ export async function alignActorFrameRows(
         await tx.insert(t.frames).values(row).onConflictDoUpdate({ target: t.frames.id, set })
         if (loaded) await syncAssetRefs(frame, frame.html, tx)
       }
-      if (orphans.length)
-        await tx.delete(t.frames).where(and(eq(t.frames.canvasId, canvasId), inArray(t.frames.id, orphans)))
+      if (orphans.length) {
+        // Once the row disappears, a later alignment cannot rediscover its references.
+        const removed = await tx
+          .delete(t.frames)
+          .where(and(eq(t.frames.canvasId, canvasId), inArray(t.frames.id, orphans)))
+          .returning({ id: t.frames.id })
+        if (removed.length)
+          await tx.delete(t.assetRefs).where(
+            inArray(
+              t.assetRefs.frameId,
+              removed.map((row) => row.id),
+            ),
+          )
+      }
     })
     // A metadata-only open queues the ordinary unloaded-frame refs repair once
     // the store holds the reconciled membership (`CanvasMemory.setFrames`).
-    if (orphans.length) await db.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, orphans))
     return true
   } catch (error) {
     console.error('[canvas actors] could not align frame rows', canvasId, error)
