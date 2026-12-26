@@ -63,6 +63,7 @@ export {
   OWNER_FIRST_MS,
   addTaskFeedback,
   openFeedbackFor,
+  pollFeedback,
   takeFeedbackFor,
   takeResidentFeedbackFor,
   failTaskFeedback,
