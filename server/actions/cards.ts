@@ -300,11 +300,25 @@ function handRepoCardsToDoopNow(canvasId: string, connectionId: string, userId: 
   return moved.length
 }
 
+/* Retry clears the assignment in place. A new claim, even by the same
+ * agent in the same millisecond, belongs to a different run. */
+const residentClaims = new WeakMap<AgentTask, symbol>()
+
+export function ownsCard(card: AgentTask, claim: symbol) {
+  return !!card.agentName && residentClaims.get(card) === claim
+}
+
 /** Cards waiting on THIS agent's stage, claimed by it. A card at another
  *  stage is invisible here — that is what keeps a pipeline in order. */
 /** `runner` (a `runnerKey`) narrows the claim to cards sent to one
  *  connection; unset takes them all. */
-function takeQueuedCardsForNow(canvasId: string, agentName: string, payer?: string, runner?: string): AgentTask[] {
+function takeQueuedCardsForNow(
+  canvasId: string,
+  agentName: string,
+  payer?: string,
+  runner?: string,
+  claim = Symbol(),
+): AgentTask[] {
   const roster = canvasRoster(canvasId)
   const pending = tasksNow(canvasId).filter(
     (t) =>
@@ -318,6 +332,7 @@ function takeQueuedCardsForNow(canvasId: string, agentName: string, payer?: stri
       (runner === undefined || runnerKey(t.runner) === runner),
   )
   for (const c of pending) {
+    residentClaims.set(c, claim)
     edit(c).agentName = agentName
     c.color = colorFor(agentName)
     c.claimedAt = Date.now()
@@ -329,10 +344,10 @@ function takeQueuedCardsForNow(canvasId: string, agentName: string, payer?: stri
 
 /** An agent finished its stage: hand the card to the next agent in the
  *  pipeline, or complete it if that was the last one. */
-function advanceCardNow(canvasId: string, cardId: string, by: Actor): AgentTask | undefined {
+function advanceCardNow(canvasId: string, cardId: string, by: Actor, claim?: symbol): AgentTask | undefined {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
   /* a card stopped while its run went on stays stopped */
-  if (!card || card.endedAt || card.failedAt) return card
+  if (!card || card.endedAt || card.failedAt || (claim && !ownsCard(card, claim))) return card
   const pipeline = pipelineOf(card)
   const next = (card.stage ?? 0) + 1
   if (next >= pipeline.length) return completeCardNow(canvasId, cardId)
@@ -362,9 +377,9 @@ function completeCardNow(canvasId: string, cardId: string): AgentTask | undefine
 /** An unsuccessful card stays paused until a human explicitly retries it.
  *  Failing it again before that retry changes nothing — the first reason
  *  stands, and the failure is announced once. */
-function failCardNow(canvasId: string, cardId: string, reason: string): AgentTask | undefined {
+function failCardNow(canvasId: string, cardId: string, reason: string, claim?: symbol): AgentTask | undefined {
   const card = tasksNow(canvasId).find((t) => t.id === cardId && t.queuedBy)
-  if (!card || card.endedAt || card.failedAt) return card
+  if (!card || card.endedAt || card.failedAt || (claim && !ownsCard(card, claim))) return card
   edit(card).failedAt = Date.now()
   card.failureReason = reason
   stored.saveTask(canvasId, card)

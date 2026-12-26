@@ -85,6 +85,7 @@ export {
   takeOutsideRepoCards,
   handRepoCardsToDoop,
   takeQueuedCardsFor,
+  ownsCard,
   advanceCard,
   completeCard,
   failCard,
