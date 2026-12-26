@@ -94,7 +94,13 @@ export async function wait(context: Context): Promise<Outcome> {
             .feedback
         : []
       failures = 0
-      remember(comments)
+      /* A failed local write must not discard feedback already claimed on the server. */
+      try {
+        remember(comments)
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        context.warnings.push(`could not save the comment mark, comments may repeat: ${reason}`)
+      }
       if (feedback.length || comments.length)
         return {
           text: [
