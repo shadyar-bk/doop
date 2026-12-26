@@ -191,13 +191,21 @@ function budgetRefusal(error: unknown, canvasId: string): WorkBudgetError | unde
   return new BudgetError(currentOperation()?.name ?? 'canvas write', canvasId, reason)
 }
 
-async function withRetries<T>(what: string, call: () => Promise<T>): Promise<T> {
+async function withRetries<T>(
+  what: string,
+  call: () => Promise<T>,
+  beforeAttempt?: () => Promise<void>,
+  onTransient?: () => void,
+): Promise<T> {
   let failure: unknown
   for (let attempt = 0; attempt < RUN_ATTEMPTS; attempt++) {
+    // A timed-out check could otherwise dispatch after the next attempt was refused.
+    if (beforeAttempt) await beforeAttempt()
     try {
       return await timed(what, call())
     } catch (error) {
       if (!isTransient(error)) throw error
+      onTransient?.()
       failure = error
     }
   }
@@ -256,18 +264,29 @@ async function runAwaited(
 ): Promise<unknown> {
   const actor = actorFor(canvasId)
   const send = async (): Promise<RunResult> => {
+    let uncertain = false
     try {
       const { result } = await runResolvingLibraries(
         canvasId,
         dry as DryRunCommand & { library?: never },
         async (sent) => {
-          const result = await withRetries('run', () => actor.run(sent, settings, { requestId }))
+          const result = await withRetries(
+            'run',
+            () => actor.run(sent, settings, { requestId }),
+            given.type === 'append-frame-html' ? given.checkEdit : undefined,
+            () => {
+              uncertain = true
+            },
+          )
+          uncertain = false
           const answer = 'answer' in result ? result.answer : undefined
           return { ok: !answer || answer.ok, ...(answer && !answer.ok ? { refusal: answer.refusal } : {}), result }
         },
       )
       return result
     } catch (error) {
+      // A refused retry cannot tell us whether the previous attempt landed.
+      if (uncertain && !isTransient(error)) recoverLater(canvasId)
       /* it may have landed: memory is brought to the actor whatever became of the reply */
       if (isTransient(error)) {
         recoverLater(canvasId)
