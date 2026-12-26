@@ -1,6 +1,8 @@
 import { inspectFrameInstances, inspectInstances } from '../../agentPropertyEdits.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { randomUUID } from 'node:crypto'
+import { streamState } from '../../actions.ts'
 import { store } from '../../store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { replacementVersion, runCanvasWrite } from '../../canvasWrites.ts'
@@ -207,6 +209,11 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
+        stream_id: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Echo the stream_id returned by start on later chunks to reject delayed writes after a restart.'),
         html_chunk: z
           .string()
           .describe('The next piece of HTML, appended to what has been sent so far. Raw markup — never escaped.'),
@@ -218,13 +225,16 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         agent_name: agentName,
       },
     },
-    async ({ frame_id, html_chunk, expected_updated_at, start, done, agent_name }) => {
+    async ({ frame_id, html_chunk, expected_updated_at, stream_id, start, done, agent_name }) => {
+      // Bind legacy continuations before even the access lookup can yield.
+      const streamId = start ? randomUUID() : (stream_id ?? streamState(frame_id)?.actor.streamId)
       const current = await frameFor(frame_id, 'edit')
       if (!current) return noFrame(frame_id)
       if (!start && expected_updated_at !== undefined)
         return err(
           'Pass expected_updated_at only with start=true. For a continuation, check the current stream with get_frame and omit the field.',
         )
+      if (!streamId) return err('No open stream. Read the frame before starting again.')
       /* refused there if the chunk adds inline data, read joined to the end of the stream so
          far, with the wording for a chunk that only completes a block (server/canvasWrites.ts) */
       const appended = await runCanvasWrite(current.canvasId, {
@@ -232,6 +242,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         frameId: frame_id,
         chunk: html_chunk,
         ...(start ? { ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame') } : {}),
+        streamId,
         actor: actorFrom(agent_name),
         ...(start !== undefined ? { start } : {}),
         ...(done !== undefined ? { done } : {}),
@@ -244,7 +255,7 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
       const result = withNotesFirst(
         done
           ? textWithNudge({ ok: true, streaming: false, htmlBytes }, `Stream complete. ${REVIEW_NUDGE}`)
-          : text({ ok: true, streaming: true, htmlBytes }),
+          : text({ ok: true, streaming: true, htmlBytes, stream_id: streamId }),
         await streamChunkNotes(frame, { start, done }),
       )
       /* nudge only on the first chunk — mid-stream results should stay lean.

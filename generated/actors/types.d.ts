@@ -1122,6 +1122,7 @@ type DryRunStreamCommand =
           ifUpdatedAt?: number
           chunk: string
           actor: DryRunStreamWriter
+          streamId?: string
           start?: boolean
           done?: boolean
           inline?: InlineSurface
@@ -1140,6 +1141,8 @@ type DryRunStreamCommand =
           stream?: DryRunStream | null
       } & DryRunLibraryFields)
 type DryRunStreamWriter = {
+    agentKey?: string
+    streamId?: string
     name: string
     kind?: "user" | "agent"
     color?: string
