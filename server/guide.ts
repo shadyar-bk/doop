@@ -26,8 +26,8 @@ export const GUIDE_TOPICS = [
 
 export type GuideTopic = (typeof GUIDE_TOPICS)[number]
 
-/** What each topic covers: listed in get_guide's description and at the end of the main guide. */
-export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
+/** What each topic covers, listed at the end of the main guide. */
+const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   'doop-instructions': 'the main guide: load it first, before any other Doop tool',
   images: 'photos, backgrounds, icons, logos, generated images and uploads in full',
   components: 'nesting, variants, overrides, deleting, other canvases and workspace libraries',

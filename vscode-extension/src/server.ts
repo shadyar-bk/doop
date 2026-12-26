@@ -29,19 +29,19 @@ export function canvasIdFrom(input: string): string | null {
 }
 
 export class DoopError extends Error {
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
+  readonly status?: number
+
+  constructor(message: string, status?: number) {
     super(message)
+    this.status = status
   }
 }
 
 /** POST JSON to the server and read JSON back; a non-2xx answer throws its `error`. */
-export async function postJson<T>(path: string, body: unknown, key?: string): Promise<T> {
+export async function postJson<T>(path: string, body: unknown, key?: string, origin = serverUrl()): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`${serverUrl()}${path}`, {
+    res = await fetch(`${origin}${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -51,12 +51,12 @@ export async function postJson<T>(path: string, body: unknown, key?: string): Pr
       body: JSON.stringify(body),
     })
   } catch {
-    throw new DoopError(`Could not reach ${serverUrl()}.`)
+    throw new DoopError(`Could not reach ${origin}.`)
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string | { message?: string } }
   if (!res.ok) {
     const error = typeof data.error === 'string' ? data.error : data.error?.message
-    throw new DoopError(error || `${serverUrl()} answered ${res.status}.`, res.status)
+    throw new DoopError(error || `${origin} answered ${res.status}.`, res.status)
   }
   return data
 }

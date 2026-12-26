@@ -5,13 +5,13 @@ import type {
   ActorSeed,
   ActorToken,
   CanvasContent,
-  RevisionEntry,
+  RevisionKey,
 } from '../actors/actor.ts'
 import { MAX_COMPONENT_HISTORY, type ComponentDef, type ComponentSnapshot } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import type { Canvas } from '../shared/types.ts'
 import type { LoadedContent } from './canvasContent.ts'
-import { chunksBySize } from './chunks.ts'
+import { chunksBySize, chunksOf } from './chunks.ts'
 
 /**
  * What the frames of a canvas on an actor are rendered from, kept in that actor alone: the
@@ -28,30 +28,9 @@ import { chunksBySize } from './chunks.ts'
 export async function loadActorContent(canvasId: string): Promise<LoadedContent> {
   const actor = actors.CanvasActor.get(canvasId)
   const index = (await actor.content()) as CanvasContent
-  const kept: ActorComponent[] = []
-  for (const batch of readBatches(index.components)) {
-    kept.push(...((await actor.componentsOf(batch.map((entry) => entry.id))) as ActorComponent[]))
-  }
-  if (kept.length !== index.components.length)
-    throw new Error(`canvas ${canvasId}'s actor answered ${kept.length} of ${index.components.length} components`)
-  const revisions: ActorRevision[] = []
-  for (const batch of readBatches(index.revisions)) {
-    const keys = batch.map(({ componentId, rev }: RevisionEntry) => ({ componentId, rev }))
-    revisions.push(...((await actor.revisionsOf(keys)) as ActorRevision[]))
-  }
-  if (revisions.length !== index.revisions.length)
-    throw new Error(`canvas ${canvasId}'s actor answered ${revisions.length} of ${index.revisions.length} revisions`)
-  const histories = new Map<string, ComponentSnapshot[]>()
-  for (const revision of revisions) {
-    const snapshot = revision.snapshot as unknown as ComponentSnapshot
-    const history = histories.get(revision.componentId)
-    if (history) history.push(snapshot)
-    else histories.set(revision.componentId, [snapshot])
-  }
-  const components = kept.map((row): ComponentDef => {
-    /* oldest first, the newest few, as memory keeps them */
-    const history = (histories.get(row.id) ?? []).sort((a, b) => a.rev - b.rev).slice(-MAX_COMPONENT_HISTORY)
-    return { ...(row.def as unknown as Omit<ComponentDef, 'history'>), history }
+  const components = await readDefinitions(canvasId, index, {
+    componentsOf: async (ids) => (await actor.componentsOf(ids)) as ActorComponent[],
+    revisionsOf: async (keys) => (await actor.revisionsOf(keys)) as ActorRevision[],
   })
   /* by name, as a canvas read from the database lists them */
   components.sort(byName)
@@ -62,6 +41,43 @@ export async function loadActorContent(canvasId: string): Promise<LoadedContent>
     tokens: index.tokens.map((row) => row.token as unknown as DesignToken),
     themes: Array.isArray(themes) ? themes.filter((theme): theme is string => typeof theme === 'string') : undefined,
   }
+}
+
+/** Both actor reads return rows in request order, omitting any missing keys. */
+export async function readDefinitions(
+  canvasId: string,
+  index: Pick<CanvasContent, 'components' | 'revisions'>,
+  actor: {
+    componentsOf(ids: string[]): Promise<ActorComponent[]>
+    revisionsOf(keys: RevisionKey[]): Promise<ActorRevision[]>
+  },
+): Promise<ComponentDef[]> {
+  const defs = new Map<string, ComponentDef>()
+  for (const batch of readBatches(index.components)) {
+    const rows = await actor.componentsOf(batch.map((entry) => entry.id))
+    if (rows.length !== batch.length)
+      throw new Error(`canvas ${canvasId}'s actor answered ${rows.length} of ${batch.length} components`)
+    for (const [i, row] of rows.entries()) {
+      const def = row.def as unknown as ComponentDef
+      if (row.id !== batch[i]!.id || def.id !== row.id) throw new Error(`Unexpected component for canvas ${canvasId}`)
+      defs.set(row.id, { ...def, history: [] })
+    }
+  }
+  for (const batch of readBatches(index.revisions)) {
+    const rows = await actor.revisionsOf(batch.map(({ componentId, rev }) => ({ componentId, rev })))
+    if (rows.length !== batch.length)
+      throw new Error(`canvas ${canvasId}'s actor answered ${rows.length} of ${batch.length} revisions`)
+    for (const [i, row] of rows.entries()) {
+      const key = batch[i]!
+      const def = defs.get(row.componentId)
+      const snapshot = row.snapshot as unknown as ComponentSnapshot
+      if (!def || row.componentId !== key.componentId || row.rev !== key.rev || snapshot.rev !== row.rev)
+        throw new Error(`Unexpected revision for canvas ${canvasId}`)
+      def.history.push(snapshot)
+    }
+  }
+  for (const def of defs.values()) def.history = def.history.sort((a, b) => a.rev - b.rev).slice(-MAX_COMPONENT_HISTORY)
+  return [...defs.values()]
 }
 
 const THEMES_KEY = 'tokenThemes'
@@ -103,4 +119,4 @@ function definitionOf(def: ComponentDef): Omit<ComponentDef, 'history'> {
 
 /** What the index lists, in reads small enough for one answer each. */
 const readBatches = <Entry extends { length: number }>(entries: readonly Entry[]) =>
-  chunksBySize(entries, (entry) => entry.length, BATCH_LENGTH)
+  chunksBySize(entries, (entry) => entry.length, BATCH_LENGTH).flatMap((batch) => chunksOf(batch, 50))
