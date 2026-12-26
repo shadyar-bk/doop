@@ -305,10 +305,13 @@ function definition(canvas: Canvas, id: string | undefined) {
   return id ? canvas.components?.find((def) => def.id === id) : undefined
 }
 
+type ExpectedComponent = { id: string; rev: number; description: string }
+
 async function writeComponent(
   canvas: Canvas,
   built: KitComponent,
   known: StorybookSourceComponent | undefined,
+  expected: ExpectedComponent | undefined,
   context: ToolContext,
   save: (link: StorybookSourceComponent) => Promise<void>,
   fontRenames: Record<string, string>,
@@ -316,6 +319,8 @@ async function writeComponent(
   const base = { title: built.title, name: built.name, notes: [...built.notes] }
   const mine = definition(canvas, known?.componentId)
   const mineActive = mine && mine.status !== 'deleted' ? mine : undefined
+  if (expected?.id !== mineActive?.id)
+    return { ...base, outcome: 'failed', notes: [...base.notes, 'someone changed it during import; try again'] }
   if (mineActive && known?.hash === built.hash) return { ...base, outcome: 'unchanged', componentId: mineActive.id }
   const sameName = findComponent(canvas.id, built.name)
   if (!mineActive && sameName && sameName.status !== 'deleted')
@@ -335,9 +340,11 @@ async function writeComponent(
   // A different capture may replace either a reservation or a live definition. Until the
   // write succeeds, neither hash proves what landed. A retry must write again if interrupted.
   const changing = existing && existing.hash !== built.hash
-  const input = mineActive
+  const input = expected
     ? {
-        component: mineActive.id,
+        component: expected.id,
+        expected_rev: expected.rev,
+        expected_description: expected.description,
         html: built.html,
         css: built.css,
         props: built.props,
@@ -484,10 +491,14 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
   const outcome = await store.withCanvas(canvasId, async (canvas) => {
     if (!canvas) throw new StorybookImportError('canvas not found')
     report('Adding fonts', true)
+    // Capture values before fonts, assets and tokens can yield to edits. Descriptions can change without a new revision.
+    const expected = new Map<KitComponent, ExpectedComponent>()
     const changed = kit.components.filter((component) => {
       const prior = known.get(component.title)
       const def = definition(canvas, prior?.componentId)
-      return !def || def.status === 'deleted' || prior?.hash !== component.hash
+      if (!def || def.status === 'deleted') return true
+      expected.set(component, { id: def.id, rev: def.rev, description: def.description ?? '' })
+      return prior?.hash !== component.hash
     })
     const fonts = await importFonts(canvasId, user, changed)
     for (const prior of known.values())
@@ -525,7 +536,15 @@ export async function runStorybookImport(input: StorybookImportInput): Promise<S
         report(undefined, true)
         continue
       }
-      const result = await writeComponent(canvas, built, known.get(built.title), context, save, fontRenames)
+      const result = await writeComponent(
+        canvas,
+        built,
+        known.get(built.title),
+        expected.get(built),
+        context,
+        save,
+        fontRenames,
+      )
       if (result.componentId) {
         const def = definition(canvas, result.componentId)
         const main = def?.mainFrameId ? store.getFrame(def.mainFrameId) : undefined
