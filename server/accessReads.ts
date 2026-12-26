@@ -15,6 +15,7 @@ import {
 } from '../shared/folders.ts'
 import { isWorkspaceRole, type LinkSharingPolicy, type WorkspaceRole } from '../shared/types.ts'
 import { mustSave, NotSaved } from './notSaved.ts'
+import { generation, advanceGeneration } from './accessGeneration.ts'
 
 /**
  * What an access decision (server/access.ts) reads, from Postgres: a person's side (the
@@ -75,9 +76,6 @@ export class AccessNotSaved extends NotSaved {
   override name = 'AccessNotSaved'
 }
 
-/** moves on with every access write, so a read that began before one is not cached after it */
-let generation = 0
-
 /** Store an access change: resolves once Postgres has it, and nobody's cached access outlives it;
  *  rejects with `AccessNotSaved` when it was not stored. The caller changes memory after. */
 export async function accessWrite<T>(write: PromiseLike<T>): Promise<T> {
@@ -109,7 +107,7 @@ const people = new Map<string, Cached>()
 
 /** Forget every cached person's access: something they rest on changed. */
 export function forgetPeopleAccess(): void {
-  generation++
+  advanceGeneration()
   people.clear()
 }
 
