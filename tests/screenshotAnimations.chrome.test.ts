@@ -39,6 +39,17 @@ describe.skipIf(!findBrowserPath())('agent screenshots', () => {
     expect((await frameScreenshot(hero, 1, { ...options, finishAnimations: false })).equals(hidden)).toBe(true)
   }, 30_000)
 
+  it('waits for a timer left by a script that removed itself', async () => {
+    const delayed = frame('delayed', '')
+    delayed.html += `<script>
+      setTimeout(() => { document.querySelector('div').style.opacity = '0' }, 50)
+      document.currentScript.remove()
+    </script>`
+    const options = { maxHeight: 100 }
+    const expected = await frameScreenshot(frame('transparent', 'div { opacity: 0 }'), 1, options)
+    expect((await frameScreenshot(delayed, 1, options)).equals(expected)).toBe(true)
+  })
+
   it('marks a quick screenshot ready after chained reveals, leaving loops and paused animations alone', async () => {
     const { page, close } = await openIsolatedPage()
     try {
