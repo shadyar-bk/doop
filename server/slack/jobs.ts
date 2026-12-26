@@ -1,3 +1,4 @@
+import { env } from '../env.ts'
 import { and, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
@@ -531,7 +532,17 @@ let timer: NodeJS.Timeout | undefined
 export function wakeSlack() {
   void tickSlack().catch(() => console.warn('[slack] worker tick failed'))
 }
-export function startSlackWorker() {
+export async function startSlackWorker() {
+  // With no webhook, an empty embedded inbox has no writer. A shared database may
+  // receive work on another server. Keep polling on read failure or any prior session.
+  if (!env.DATABASE_URL && !env.SLACK_SIGNING_SECRET) {
+    const rows = await db
+      .select({ id: slackSessions.id })
+      .from(slackSessions)
+      .limit(1)
+      .catch(() => undefined)
+    if (rows?.length === 0) return
+  }
   if (timer) return
   wakeSlack()
   timer = setInterval(wakeSlack, 5000)

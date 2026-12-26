@@ -449,7 +449,17 @@ let timer: NodeJS.Timeout | undefined
 export function wakeLinear() {
   void tickLinear().catch(() => console.warn('[linear] worker tick failed'))
 }
-export function startLinearWorker() {
+export async function startLinearWorker() {
+  // With no webhook, an empty embedded inbox has no writer. A shared database may
+  // receive work on another server. Keep polling on read failure or any prior session.
+  if (!env.DATABASE_URL && !env.LINEAR_WEBHOOK_SECRET) {
+    const rows = await db
+      .select({ id: linearSessions.id })
+      .from(linearSessions)
+      .limit(1)
+      .catch(() => undefined)
+    if (rows?.length === 0) return
+  }
   if (timer) return
   wakeLinear()
   timer = setInterval(wakeLinear, 5000)
