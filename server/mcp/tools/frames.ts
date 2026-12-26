@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { streamState } from '../../actions.ts'
+import { WriteRefusedError } from '../../writeRefusal.ts'
 import { store } from '../../store.ts'
 import { TOOL_SHAPES } from '../../agentToolShapes.ts'
 import { replacementVersion, runCanvasWrite } from '../../canvasWrites.ts'
@@ -244,6 +245,10 @@ export function registerFrameEditTools(server: McpServer, ctx: ToolContext): voi
         ...(start ? { ifUpdatedAt: replacementVersion(current, expected_updated_at, 'get_frame') } : {}),
         streamId,
         actor: actorFrom(agent_name),
+        checkEdit: async () => {
+          if (!(await ctx.canvasFor(current.canvasId, 'edit')))
+            throw new WriteRefusedError('This account no longer has edit access to the canvas.')
+        },
         ...(start !== undefined ? { start } : {}),
         ...(done !== undefined ? { done } : {}),
         inline: 'mcp',
