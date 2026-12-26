@@ -59,6 +59,16 @@ beforeEach(() => {
   mocks.pickModel.mockReset()
 })
 
+it('keeps a stopped card unchanged when its sibling receives a reply', async () => {
+  seed([card('a'), card('b')])
+  await actions.takeQueuedCardsFor(CANVAS, AGENT)
+  await actions.stopCard(CANVAS, 'a', 'Bob')
+  await actions.recordWorkReply(CANVAS, { cardIds: ['a', 'b'], feedbackIds: [] }, 'done', 'model')
+  expect((await cardById('a')).reply).toBeUndefined()
+  expect((await cardById('a')).ranOn).toBeUndefined()
+  expect((await cardById('b')).reply).toBe('done')
+})
+
 describe('stopping a card', () => {
   it('pauses a running card with who stopped it, and Retry starts it over', async () => {
     seed([card('c1')])
