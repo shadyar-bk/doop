@@ -184,15 +184,10 @@ export async function runResidentTool(
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
         const updatedAt = new Date(f.updatedAt).toISOString()
-        const inspection = await inspectFrame(f, { selectors })
-        return ok(
-          JSON.stringify({
-            ...inspection,
-            updatedAt,
-            ...actions.frameStatusView(f),
-            approval: f.approval ?? null,
-          }),
-        )
+        const status = actions.frameStatusView(f)
+        const approval = f.approval ?? null
+        const inspection = await inspectFrame({ ...f }, { selectors })
+        return ok(JSON.stringify({ ...inspection, updatedAt, ...status, approval }))
       }
       case 'get_frame_html': {
         const f = readableFrame(input.frame_id)
