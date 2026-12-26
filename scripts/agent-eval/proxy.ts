@@ -94,7 +94,16 @@ function read(req: IncomingMessage): Promise<Buffer<ArrayBuffer>> {
   })
 }
 
-const PASSED = ['authorization', 'content-type', 'accept', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']
+const PASSED = [
+  'authorization',
+  'content-type',
+  'accept',
+  'mcp-method',
+  'mcp-name',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'last-event-id',
+]
 
 export interface Proxy {
   url(run: string): string
