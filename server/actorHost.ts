@@ -1,5 +1,6 @@
 import { reportRender } from './componentRenderReports.ts'
 import { nanoid } from 'nanoid'
+import { readDefinitions } from './actorContent.ts'
 import { actors } from './actorClient.ts'
 import { newIdSeed } from '../shared/elementId.ts'
 import type { Actor, Frame } from '../shared/types.ts'
@@ -37,7 +38,7 @@ import { currentOperation, WorkBudgetError } from './workBudget.ts'
 import { renderActorFrame, sameDefinitions } from './actorRender.ts'
 import { needsWaking } from './frameRest.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
-import { isDeleted, markRenderRev, MAX_COMPONENT_HISTORY, type ComponentDef } from '../shared/components.ts'
+import { isDeleted, markRenderRev, type ComponentDef } from '../shared/components.ts'
 import type { DesignToken, TokenResult } from '../shared/designTokens.ts'
 import { canvasPages, COMPONENTS_PAGE } from '../shared/pages.ts'
 import type { StreamRecord } from '../shared/streamCommands.ts'
@@ -946,22 +947,15 @@ async function contentChanges(canvasId: string): Promise<
   const versions = new Map(held.map((def) => [def.id, `${def.rev}:${def.updatedAt}`]))
   const changed = index.components.filter((entry) => versions.get(entry.id) !== `${entry.rev}:${entry.updatedAt}`)
   const ids = new Set(changed.map((entry) => entry.id))
-  const defs: ComponentDef[] = []
-  for (let at = 0; at < changed.length; at += CONTENT_BATCH) {
-    const batch = changed.slice(at, at + CONTENT_BATCH).map((entry) => entry.id)
-    const rows = await withRetries('componentsOf', () => actor.componentsOf(batch))
-    defs.push(...rows.map((row) => ({ ...(row.def as unknown as ComponentDef), history: [] })))
-  }
-  const keys = index.revisions.filter((entry) => ids.has(entry.componentId))
-  for (let at = 0; at < keys.length; at += CONTENT_BATCH) {
-    const batch = keys.slice(at, at + CONTENT_BATCH).map(({ componentId, rev }) => ({ componentId, rev }))
-    const revisions = await withRetries('revisionsOf', () => actor.revisionsOf(batch))
-    for (const revision of revisions)
-      defs
-        .find((def) => def.id === revision.componentId)
-        ?.history.push(revision.snapshot as unknown as ComponentDef['history'][number])
-  }
-  for (const def of defs) def.history = def.history.sort((a, b) => a.rev - b.rev).slice(-MAX_COMPONENT_HISTORY)
+  const revisions = index.revisions.filter((entry) => ids.has(entry.componentId))
+  const defs = await readDefinitions(
+    canvasId,
+    { components: changed, revisions },
+    {
+      componentsOf: (batch) => withRetries('componentsOf', () => actor.componentsOf(batch)),
+      revisionsOf: (batch) => withRetries('revisionsOf', () => actor.revisionsOf(batch)),
+    },
+  )
   const themes = index.settings[THEMES_KEY]
   return {
     defs,
@@ -972,8 +966,6 @@ async function contentChanges(canvasId: string): Promise<
   }
 }
 
-/** How many definitions or revisions one content read asks for. */
-const CONTENT_BATCH = 50
 /** Where the actor keeps the canvas's token themes (actors/actorCommandStore.ts `THEMES_KEY`). */
 const THEMES_KEY = 'tokenThemes'
 

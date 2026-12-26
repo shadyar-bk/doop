@@ -306,9 +306,13 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
   }, [attachments])
   useEffect(() => () => attachmentsRef.current.forEach((a) => URL.revokeObjectURL(a.preview)), [])
 
+  const errorTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(errorTimer.current), [])
+
   function showError(msg: string) {
+    window.clearTimeout(errorTimer.current)
     setAttachError(msg)
-    window.setTimeout(() => setAttachError(null), 5000)
+    errorTimer.current = window.setTimeout(() => setAttachError(null), 5000)
   }
 
   function addFiles(list: Iterable<File>) {
@@ -323,8 +327,9 @@ export function PromptBar({ canvasId }: { canvasId: string }) {
     if (oversize) showError(t('panels.promptTooBig', { name: oversize.name, size: formatMegabytes(limit) }))
     else if (fitting.length > room) showError(t('panels.promptTooMany', { count: MAX_ATTACHMENTS }))
     const ok = fitting.slice(0, Math.max(0, room))
-    if (ok.length)
-      setAttachments((cur) => [...cur, ...ok.map((file) => ({ file, preview: URL.createObjectURL(file) }))])
+    if (!ok.length) return
+    const added = ok.map((file) => ({ file, preview: URL.createObjectURL(file) }))
+    setAttachments((cur) => [...cur, ...added])
   }
 
   function removeAttachment(preview: string) {

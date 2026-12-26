@@ -1,7 +1,12 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import { Agent, fetch } from 'undici'
-import { GEMINI_CLOUD_TIMEOUT_MS, geminiCloudResultSchema, httpOrigin } from '../shared/geminiCloud.ts'
+import {
+  GEMINI_CLOUD_JOB_BYTES,
+  GEMINI_CLOUD_TIMEOUT_MS,
+  geminiCloudResultSchema,
+  httpOrigin,
+} from '../shared/geminiCloud.ts'
 import type { LocalHarnessRequest } from './localAgentRuns.ts'
 
 const workerSchema = z.object({ url: z.string().transform(httpOrigin), token: z.string().min(32) })
@@ -46,6 +51,14 @@ interface Run {
   tail: Promise<unknown>
 }
 
+function jobTooLarge() {
+  return {
+    success: false,
+    text: 'Gemini cloud request is too large. Shorten the prompt or reduce the supplied context and retry.',
+    fromDoop: true,
+  }
+}
+
 class GeminiCloudRuns {
   private runs = new Map<string, Run>()
 
@@ -64,6 +77,14 @@ class GeminiCloudRuns {
       active: true,
       tail: Promise.resolve(),
     }
+    const body = JSON.stringify({
+      id,
+      token: run.token,
+      prompt: request.prompt,
+      system: request.system,
+      maxTurns: request.maxTurns,
+    })
+    if (Buffer.byteLength(body, 'utf8') > GEMINI_CLOUD_JOB_BYTES) return jobTooLarge()
     this.runs.set(id, run)
     // Node's default fetch header timeout is shorter than a design run. The
     // worker returns its JSON only when the CLI exits.
@@ -74,13 +95,7 @@ class GeminiCloudRuns {
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: `Bearer ${worker.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id,
-          token: run.token,
-          prompt: request.prompt,
-          system: request.system,
-          maxTurns: request.maxTurns,
-        }),
+        body,
         signal: AbortSignal.any([
           AbortSignal.timeout(GEMINI_CLOUD_TIMEOUT_MS),
           ...(request.signal ? [request.signal] : []),
@@ -88,6 +103,7 @@ class GeminiCloudRuns {
       })
       if (!response.ok) {
         await response.body?.cancel()
+        if (response.status === 413) return jobTooLarge()
         return {
           success: false,
           text:

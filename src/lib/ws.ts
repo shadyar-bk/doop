@@ -457,13 +457,16 @@ function handle(msg: ServerMessage) {
     case 'page:dropped':
       s.setPageStale(msg.pageId)
       break
-    case 'page:failed':
+    case 'page:failed': {
       /* its storage is away for now: asked again while it is still the one shown */
+      const connection = socket
       window.setTimeout(() => {
+        if (socket !== connection) return
         requested.delete(msg.pageId)
         requestWantedPages()
       }, PAGE_RETRY_MS)
       break
+    }
     case 'role':
       s.setRole(msg.role, msg.approver)
       break
