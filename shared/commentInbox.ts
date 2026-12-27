@@ -1,3 +1,4 @@
+import type { ElementComment } from './types.ts'
 export type InboxKind = 'Codex' | 'Claude' | 'MCP'
 export type Routing = { kind?: InboxKind | 'person'; lost?: boolean; applied?: number; editDigest?: string }
 export function destination(c: { text: string; routing?: Routing }) {
@@ -39,4 +40,12 @@ export function retainedComments<
       if (c.parentId) keep.add(c.parentId)
     }
   return list.filter((c, i) => i < 100 || keep.has(c.id))
+}
+
+// Committed replies can arrive after a newer comment, both here and in the room.
+export function insertByTime(list: ElementComment[], comment: ElementComment) {
+  const index = list.findIndex((c) => c.at < comment.at)
+  const next = list.slice()
+  next.splice(index < 0 ? list.length : index, 0, comment)
+  return retainedComments(next)
 }

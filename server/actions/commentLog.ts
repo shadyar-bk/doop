@@ -1,4 +1,4 @@
-import { retainedComments } from '../../shared/commentInbox.ts'
+import { insertByTime } from '../../shared/commentInbox.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import type { ElementComment } from '../../shared/types.ts'
@@ -117,8 +117,8 @@ export function dropComments(canvasId: string) {
   dropKey(commentLog, canvasId)
 }
 
-export function prependComment(canvasId: string, comment: ElementComment) {
-  setKey(commentLog, canvasId, retainedComments([comment, ...loadedComments(canvasId)]))
+export function insertComment(canvasId: string, comment: ElementComment) {
+  setKey(commentLog, canvasId, insertByTime(loadedComments(canvasId), comment))
 }
 
 export function commentLists() {

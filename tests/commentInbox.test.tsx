@@ -73,3 +73,20 @@ it('retains the assigned reply and its root after 100 new comments', () => {
   }
   expect(retainedComments([...list, reply]).slice(100)).toEqual([list[103], reply])
 })
+
+it('requires reattachment before assignment and displays the prior change on a valid layer', () => {
+  const node = document.createElement('div')
+  const root = createRoot(node)
+  const c = { id: 'p', text: '@MCP help', frameId: 'f' } as ElementComment
+  try {
+    act(() => root.render(<CommentInbox canAssign comment={{ ...c, routing: { lost: true } }} />))
+    expect(node.textContent).toContain('Reattach')
+    expect(node.querySelector('button')).toBeNull()
+    act(() => root.render(<CommentInbox canAssign comment={{ ...c, elementId: 'layer1', routing: { applied: 12 } }} />))
+    expect(node.textContent).toContain('Layer layer1')
+    expect(node.textContent).toContain('Already changed')
+    expect(node.querySelector('button')).toBeTruthy()
+  } finally {
+    act(() => root.unmount())
+  }
+})

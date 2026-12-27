@@ -17,7 +17,7 @@ import {
   locateComment,
   loadedComments,
   loadedComment,
-  prependComment,
+  insertComment,
   commentLists,
   requireComments,
 } from './commentLog.ts'
@@ -248,6 +248,9 @@ function postComment(
   return publishComment(comment, anchor, mentions)
 }
 
+// Awaited answers reserve a time before they become visible. Ordinary posts
+// and answers to other threads on the same canvas must not reuse it.
+const lastReserved = new WeakMap<object, number>()
 function prepareComment(
   canvasId: string,
   anchor: CommentAnchor,
@@ -267,7 +270,10 @@ function prepareComment(
   const list = requireComments(canvasId)
   /* strictly increasing per canvas: thread order is reconstructed from `at`
      after a restart, so two messages must never share a timestamp */
-  const at = Math.max(Date.now(), (list[0]?.at ?? 0) + 1)
+  const canvas = store.getCanvas(canvasId)
+  if (!canvas) return
+  const at = Math.max(Date.now(), (list[0]?.at ?? 0) + 1, (lastReserved.get(canvas) ?? 0) + 1)
+  lastReserved.set(canvas, at)
   const tag = kind === 'user' && inboxMention(clean)
   const lost = 'frame' in anchor && anchor.lost
   const comment: ElementComment = {
@@ -295,7 +301,7 @@ function prepareComment(
 function publishComment(comment: ElementComment, anchor: CommentAnchor, mentions?: ResolvedMentions) {
   const { canvasId, text: clean, from, authorKind: kind = 'user', parentId } = comment
   const frame = 'frame' in anchor ? anchor.frame : undefined
-  prependComment(canvasId, comment)
+  insertComment(canvasId, comment)
   broadcast(canvasId, { type: 'comment', comment })
   const excerpt = clean.length > 80 ? clean.slice(0, 77) + '…' : clean
   const where = frame ? `in “${frame.name}”` : 'on the canvas'
