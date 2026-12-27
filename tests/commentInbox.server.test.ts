@@ -451,3 +451,40 @@ it('shows saved changes across handoff and refuses replaying the same append', a
     { saved: true },
   )
 })
+
+it('orders concurrent answers and ordinary replies identically before and after eviction', async () => {
+  const first = await claimPin(),
+    second = await claimPin()
+  const answers = await Promise.all(
+    [first, second]
+      .map(async ({ handle, attempt }, index) => {
+        const result = await call(handle, 'answer', { ...attempt, reply: 'Concurrent ' + index })
+        expect(result.answered).toBe(true)
+        return result.reply_id
+      })
+      .concat([
+        owner
+          .post('/api/comments/' + first.comment_id + '/replies', { text: 'Ordinary reply' })
+          .then(async (res) => (await res.json()).id),
+      ]),
+  )
+  const read = async () => {
+    const result = await agent.callTool({ name: 'get_comments', arguments: { canvas_id: canvas } })
+    const rows = JSON.parse((result.content as { text: string }[])[0]!.text) as { id: string; at: number }[]
+    return rows.filter((c) => answers.includes(c.id)).map((c) => c.at)
+  }
+  const live = await read()
+  expect(new Set(live).size).toBe(3)
+  expect(live).toEqual([...live].sort((a, b) => b - a))
+  await server.settleWrites()
+  await server.dropIdle(canvas)
+  expect(await read()).toEqual(live)
+})
+
+it('documents explicit pickup and review in the guide served to the client', async () => {
+  const result = await agent.callTool({ name: 'get_guide', arguments: { topic: 'comments-and-agents' } })
+  expect(result.isError).not.toBe(true)
+  const guide = JSON.stringify(result.content)
+  for (const word of ['comment_inbox', 'receipt', 'applied_revision', 'five minutes', 'approval'])
+    expect(guide).toContain(word)
+})
