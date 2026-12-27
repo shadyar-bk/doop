@@ -1,3 +1,5 @@
+import { OpenReview, useReviewQueue } from '../lib/frameApproval'
+import { FrameReview } from '../components/FrameReview'
 import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
 import { useCanvasClipboard } from '../hooks/use-canvas-clipboard'
 import { useCanvasDrop } from '../hooks/use-canvas-drop'
@@ -67,6 +69,7 @@ import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
   BrainIcon,
+  BulletListIcon,
   CopyIcon,
   ExportIcon,
   ImportIcon,
@@ -293,7 +296,16 @@ export function CanvasPage({
     if (from) setPresenting(from)
   }
   /* what this person can do from the bar, for each layout to draw (CanvasActions) */
+  const { queue, openReview, session: reviewSession } = useReviewQueue(canvasId)
   const offered: (CanvasAction | false)[] = [
+    queue.length > 0 && {
+      id: 'review',
+      Icon: BulletListIcon,
+      label: t('stage.statusCategoryReview'),
+      count: queue.length,
+      title: 'Review saved frames on this page',
+      run: () => openReview(queue[0]!),
+    },
     !readOnly && {
       id: 'import',
       Icon: ImportIcon,
@@ -829,14 +841,16 @@ export function CanvasPage({
         className={cn('overflow-hidden', mobileGuest ? 'relative min-h-0 flex-1' : 'absolute inset-0')}
         style={chromeVars}
       >
-        <Stage
-          onAddFrame={addFrame}
-          insets={stageInsets}
-          bounds={stageBounds}
-          docked={docked}
-          panelShortcuts={!isPhone && !layersOpen && <LayersRailToggle docked={docked} />}
-          hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
-        />
+        <OpenReview.Provider value={openReview}>
+          <Stage
+            onAddFrame={addFrame}
+            insets={stageInsets}
+            bounds={stageBounds}
+            docked={docked}
+            panelShortcuts={!isPhone && !layersOpen && <LayersRailToggle docked={docked} />}
+            hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
+          />
+        </OpenReview.Provider>
         <div
           className={cn(
             'pointer-events-none absolute inset-x-0 bottom-0',
@@ -1181,6 +1195,7 @@ export function CanvasPage({
       ) : null}
       <NoticeToast notice={!updateReady && !toast ? storeNotice : null} />
       <CardFailureNotices />
+      {reviewSession && <FrameReview {...reviewSession} readOnly={readOnly} />}
     </div>
   )
 }

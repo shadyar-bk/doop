@@ -270,6 +270,20 @@ describe.skipIf(!!sqliteUnavailable)('a frame command run by the server and as a
   })
 
   describe('sign-off', () => {
+    it('rejects changed rendering even when the saved timestamp still matches', async () => {
+      const command = {
+        type: 'set-approval' as const,
+        frameId: other,
+        ready: true,
+        user: ada,
+        ifUpdatedAt: frameOf(other).updatedAt,
+        reviewRevision: 'different',
+      }
+      const run = await bothHosts({ ...command, by: ada.name }, command)
+      expect(run.server).toBeInstanceOf(FrameVersionConflict)
+      expect(run.actor).toEqual({ ok: false, conflict: fieldsOf(frameOf(other)) })
+    })
+
     it('signs a frame off, keeps a sign-off already given, and withdraws it', async () => {
       const ready = await bothHosts(
         { type: 'set-approval', frameId: other, ready: true, user: ada, by: ada.name },

@@ -1,3 +1,4 @@
+import { isApproved, isReopened } from '../../shared/frameStatuses.ts'
 import { awaited, swallow, stopRetryDelays, writeCounts, waitForWrites } from './writes/lifecycle.ts'
 import { componentCount, componentWritePending, pendingComponentWrites } from './writes/componentQueue.ts'
 import { forgetRevisionsFiled, noteStored } from './writes/componentRows.ts'
@@ -588,13 +589,56 @@ const frameMetaColumns = {
    other write; reads happen only when someone opens the history. */
 const MAX_FRAME_VERSIONS = 50
 
+/* One pinned, fully composed document per frame. Never compact it to component
+   references, recompose it, offer it for restore, or count it toward history. */
+const approvalId = (frameId: string) => `approval:${frameId}`
+function historyOf(frameId: string) {
+  return and(eq(t.frameVersions.frameId, frameId), ne(t.frameVersions.id, approvalId(frameId)))
+}
+
+export async function approvalSnapshot(frame: Frame) {
+  const { id, canvasId, approval, createdAt } = frame
+  if (!approval) return null
+  await pendingVersionWrites((key) => key === id)
+  const v = t.frameVersions
+  const [row] = await db
+    .select({ html: v.html, width: v.width, height: v.height, approvedBy: v.savedBy, approvedAt: v.savedAt })
+    .from(v)
+    .where(
+      and(
+        eq(v.id, approvalId(id)),
+        eq(v.frameId, id),
+        eq(v.canvasId, canvasId),
+        // Moving a frame to review by hand records the mover and time of
+        // that move. The pinned sign-off alone identifies the actual reviewer.
+        isApproved(approval) || isReopened(approval)
+          ? eq(v.savedAt, approval.approvedAt)
+          : sql`${v.savedAt} between ${createdAt} and ${approval.approvedAt}`,
+      ),
+    )
+  return row ?? null
+}
+
+type ApprovedDesign = Pick<
+  FrameVersion,
+  'frameId' | 'canvasId' | 'width' | 'height' | 'html' | 'savedAt' | 'savedBy'
+> & { approval: true }
+
 /** A version is stored like a frame's row: its instances as references, made when its turn
  *  to be written comes, once the canvas's queued component writes have landed (a reference
  *  needs its definition's row). A preview or a restore renders them from the components as
  *  they are then. `map` is the frame's when it was replaced, `standing` when it was of that
  *  HTML and not of an earlier one. */
-export function saveFrameVersion(version: FrameVersion, map?: FrameMap, standing = false) {
+export function saveFrameVersion(version: FrameVersion | ApprovedDesign, map?: FrameMap, standing = false) {
   void queueVersionWrite(version.frameId, version.canvasId, async () => {
+    if ('approval' in version) {
+      const { approval: _approval, ...snapshot } = version
+      await db
+        .insert(t.frameVersions)
+        .values({ ...snapshot, id: approvalId(version.frameId) })
+        .onConflictDoUpdate({ target: t.frameVersions.id, set: snapshot })
+      return
+    }
     const html = await backendOf(version.canvasId).versionAtRest(version, map, standing)
     await appendFrameVersion({ ...version, html })
   })
@@ -607,7 +651,7 @@ export async function appendFrameVersion(version: FrameVersion, writer: Pick<Db,
   const [latest] = await writer
     .select({ html: t.frameVersions.html, width: t.frameVersions.width, height: t.frameVersions.height })
     .from(t.frameVersions)
-    .where(eq(t.frameVersions.frameId, version.frameId))
+    .where(historyOf(version.frameId))
     .orderBy(desc(t.frameVersions.savedAt))
     .limit(1)
   if (latest && latest.html === version.html && latest.width === version.width && latest.height === version.height)
@@ -626,7 +670,7 @@ export async function appendFrameVersion(version: FrameVersion, writer: Pick<Db,
   const excess = await writer
     .select({ id: t.frameVersions.id })
     .from(t.frameVersions)
-    .where(eq(t.frameVersions.frameId, version.frameId))
+    .where(historyOf(version.frameId))
     .orderBy(desc(t.frameVersions.savedAt))
     .offset(MAX_FRAME_VERSIONS)
   if (excess.length) {
@@ -662,7 +706,7 @@ export async function listFrameVersions(frameId: string): Promise<FrameVersionIn
       htmlBytes: sql<number>`length(${t.frameVersions.html})`,
     })
     .from(t.frameVersions)
-    .where(eq(t.frameVersions.frameId, frameId))
+    .where(historyOf(frameId))
     .orderBy(desc(t.frameVersions.savedAt))
   return rows.map((row) => ({
     id: row.id,
@@ -683,7 +727,7 @@ export async function getFrameVersion(frameId: string, versionId: string): Promi
   const [row] = await db
     .select()
     .from(t.frameVersions)
-    .where(and(eq(t.frameVersions.id, versionId), eq(t.frameVersions.frameId, frameId)))
+    .where(and(eq(t.frameVersions.id, versionId), historyOf(frameId)))
     .limit(1)
   if (!row) return undefined
   return {

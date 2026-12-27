@@ -143,6 +143,14 @@ export function mountFrameEditRoutes(app: express.Express): void {
 }
 
 export function mountFrameHistoryRoutes(app: express.Express): void {
+  app.get('/api/frames/:id/approval', async (req, res) => {
+    const frame = await requireFrame(req, res, req.params.id, 'view')
+    if (!frame) return
+    const updatedAt = frame.updatedAt
+    const snapshot = await persist.approvalSnapshot(frame)
+    res.json({ updatedAt, snapshot })
+  })
+
   app.put('/api/frames/:id/approval', async (req, res) => {
     const current = await requireFrame(req, res, req.params.id, 'edit', req.body?.expectedUpdatedAt)
     if (!current) return
@@ -154,6 +162,8 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
       return res.status(400).json({ error: 'expectedUpdatedAt is required to set the reviewed version’s status' })
     const target = requestedStatus(actions.frameStatusesFor(current.canvasId), { statusId, status })
     if (!target) return res.status(400).json({ error: 'statusId must be one of this canvas’s frame statuses' })
+    if (req.body.reviewRevision !== undefined && target.category !== 'approved')
+      return res.status(409).json({ error: 'Approval status changed. Reload the review.' })
     if (isSignOff(target.category) && actions.isFrameStreaming(current.id))
       return res.status(409).json({ error: 'Wait for the design to finish before signing it off.' })
     res.json(
@@ -161,6 +171,7 @@ export function mountFrameHistoryRoutes(app: express.Express): void {
         type: 'set-approval',
         frameId: current.id,
         status: target,
+        ...(req.body.reviewRevision !== undefined ? { reviewRevision: req.body.reviewRevision } : {}),
         user: { id: req.user!.id, name: req.user!.name },
         ...versionCheck(expectedUpdatedAt),
       }),

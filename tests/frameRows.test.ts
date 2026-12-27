@@ -99,6 +99,53 @@ function sourceFrame(name: string): Frame {
 
 const CANONICAL = { hidden: null, locked: null, demo: null, rotation: null }
 
+it('pins the exact approved document apart from history and keeps the signer across manual review', async () => {
+  const { setFrameStatus } = await import('../server/actions.ts')
+  const { DEFAULT_FRAME_STATUSES } = await import('../shared/frameStatuses.ts')
+  const { approvalSnapshot, listFrameVersions, getFrameVersion, appendFrameVersion } =
+    await import('../server/db/persist.ts')
+  const canvas = store.createCanvas('Review', 'owner')
+  canvas.tokens = [{ name: '--ink', type: 'color', value: '#123456', order: 0, updatedAt: 1, updatedBy: 'Sam' }]
+  const frame = store.createFrame(
+    canvas.id,
+    { name: 'Parts', width: 456, height: 789, html: '<p style="color:var(--ink)">One</p>' },
+    'owner',
+  )!
+  const signer = { id: 'a', name: 'Sam' }
+  setFrameStatus(frame.id, DEFAULT_FRAME_STATUSES[2]!, signer)
+  const first = { ...frame }
+  canvas.tokens[0]!.value = '#abcdef'
+  expect(await approvalSnapshot(frame)).toMatchObject({
+    approvedBy: 'Sam',
+    html: expect.stringContaining('#123456'),
+    width: 456,
+    height: 789,
+  })
+  setFrameStatus(frame.id, DEFAULT_FRAME_STATUSES[1]!, { id: 'b', name: 'Lee' })
+  expect(frame.approval?.approvedBy).toBe('Lee')
+  expect(await approvalSnapshot(frame)).toMatchObject({ approvedBy: 'Sam', approvedAt: first.approval!.approvedAt })
+  expect(await listFrameVersions(frame.id)).toEqual([])
+  expect(await getFrameVersion(frame.id, 'approval:' + frame.id)).toBeUndefined()
+  for (let i = 0; i < 52; i++)
+    await appendFrameVersion({
+      frameId: frame.id,
+      canvasId: canvas.id,
+      id: 'history' + i,
+      html: String(i),
+      width: 1,
+      height: 1,
+      htmlBytes: 2,
+      savedAt: frame.updatedAt + i,
+      savedBy: 'Lee',
+    })
+  expect(await listFrameVersions(frame.id)).toHaveLength(50)
+  expect(await approvalSnapshot(frame)).toMatchObject({ html: expect.stringContaining('#123456') })
+  store.updateFrame(frame.id, { html: '<p>Two</p>' }, 'Lee')
+  setFrameStatus(frame.id, DEFAULT_FRAME_STATUSES[2]!, signer)
+  expect(await approvalSnapshot(frame)).toMatchObject({ html: '<p>Two</p>' })
+  expect(await approvalSnapshot(first)).toBeNull()
+})
+
 describe('frame rows', () => {
   const table: Record<string, unknown>[] = []
   const note = async (path: string, ids: string[]) => {

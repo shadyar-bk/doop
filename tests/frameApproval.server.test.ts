@@ -156,6 +156,14 @@ it('preserves approval for organizational and no-op design edits, and ignores fo
   expect(edited.approval).toEqual(approved.approval)
 })
 
+it('refuses a guided sign-off if the requested status is not an approval', async () => {
+  const { frame } = await create()
+  const response = await approval(frame, 'draft', owner, { reviewRevision: 'stale' })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toEqual({ error: 'Approval status changed. Reload the review.' })
+  expect((await read(frame)).approval).toBeFalsy()
+})
+
 it('invalidates streamed edits and refuses approval until the stream finishes', async () => {
   const { frame } = await create()
   await approve(frame)
