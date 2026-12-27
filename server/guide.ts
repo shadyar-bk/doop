@@ -644,7 +644,7 @@ get_canvas and list_components show a canvas's components with their props.
 get_comments reads a canvas's comment threads (an element comment's elementId is that
 element's data-doop-id); reply_to_comment answers one and resolve_comment closes it once
 the request is carried out. The built-in Doop Agent's roles take only work addressed to
-them; the rest is open to you. get_guide({ topic: "comments-and-agents" }) has both in full.
+them. External @Codex, @Claude and @MCP requests require explicit assignment via comment_inbox. get_guide({ topic: "comments-and-agents" }) has both in full.
 
 ## Exports
 
@@ -861,9 +861,18 @@ with a frame but no elementId and no x, y is one whose element is gone; its snip
 what it looked like.
 Add frame_id to focus on one frame. Resolved comments are included by default to preserve
 conversation context; include_resolved: false returns only unresolved entries. The result
-is newest first and covers the retained history (up to 100 entries per canvas).
+is newest first and covers 100 recent entries plus open routed requests, their roots and answers.
 
-Answer a thread with reply_to_comment({ canvas_id, comment_id, text, agent_name }) — the
+An external @Codex, @Claude or @MCP request is informational until explicitly assigned.
+Use comment_inbox to register a private random UUID handle per chat, kind, label and optional
+frame_id and element_id. Poll within five minutes to renew. Only act on a returned assignment.
+Claim its generation with a new UUID receipt. After expiry register the same handle and scope
+and retry with the same receipt. Check the frame and guidelines. If applied_revision is present,
+verify the existing change first. Use only comment_inbox edit for the exact requested replacement.
+Verify the screenshot, then answer there. Retry with identical text and receipt. Stop on conflicts.
+Leave approval and resolution to the reviewer. Close the registration when done.
+
+Answer an ordinary thread with reply_to_comment({ canvas_id, comment_id, text, agent_name }) — the
 reply inherits the root's element anchor, so an @mention reaches the resident agent with
 the same context the conversation is about. Close the thread with resolve_comment once the
 request is carried out; resolving an @mention thread also records the exchange in the

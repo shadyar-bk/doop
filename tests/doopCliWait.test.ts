@@ -47,3 +47,26 @@ it('keeps polling without a deadline for zero timeout', async () => {
   expect(polls).toEqual([0, 5000, 10000])
   expect(await result).toMatchObject({ data: { feedback } })
 })
+
+it.each(['Other Claude', 'Other Codex'])(
+  'keeps external requests out of ordinary notifications for %s',
+  async (agentName) => {
+    const note = { id: 'note', at: 1, from: 'Sam', text: 'Ordinary question' }
+    callJson
+      .mockReturnValueOnce({ value: [] })
+      .mockReturnValueOnce({
+        value: [
+          note,
+          { ...note, id: 'pending', text: '@MCP help' },
+          { ...note, id: 'claimed', inbox: { state: 'claimed' } },
+          { ...note, id: 'answer', authorKind: 'agent' },
+        ],
+      })
+    const result = await wait({
+      canvasId: () => 'canvas',
+      connection: { agentName },
+      flags: { comments: true },
+    } as Context)
+    expect(result.data).toMatchObject({ comments: [note] })
+  },
+)
