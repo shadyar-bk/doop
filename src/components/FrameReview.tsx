@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { isApproved } from '../../shared/frameStatuses'
 import { reviewRevision } from '../../shared/reviewRevision'
@@ -7,7 +7,15 @@ import { api } from '../lib/api'
 import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { useComposedFrame } from '../lib/frameCompose'
 import { useFrameSaves } from '../lib/frameSaves'
-import { highlighted, reviewGroups, type ReviewDesign, type ReviewGroup } from '../lib/frameReview'
+import {
+  position,
+  visibleTarget,
+  highlighted,
+  renderedChanges,
+  reviewGroups,
+  type ReviewDesign,
+  type ReviewGroup,
+} from '../lib/frameReview'
 import { showFrames } from '../lib/ws'
 import { frameHtmlReady } from '../lib/pages'
 import { canApproveOpenCanvas, canCommentOpenCanvas, useStore } from '../lib/store'
@@ -30,6 +38,20 @@ interface Props {
   onClose: () => void
 }
 
+type Draft = { reply: string; target?: Anchor; text: string; failed?: boolean; busy?: boolean }
+type Progress = {
+  selected?: number
+  occurrences?: Record<number, number>
+  viewed?: Set<number>
+  error?: boolean
+  saving?: boolean
+  drafts?: Record<string, Draft | undefined>
+  fallback?: Record<string, string>
+}
+type Visit = { progress: Progress; update: (change: (p: Progress) => Progress) => void }
+const VisitContext = createContext<Visit | null>(null)
+const blank: Progress = {}
+
 /** Keep the editor mounted under a modal so review never changes page,
  * selection, camera or panel state. */
 export function FrameReview({ id, queue, readOnly, onSelect, onClose }: Props) {
@@ -44,6 +66,18 @@ export function FrameReview({ id, queue, readOnly, onSelect, onClose }: Props) {
   const canApprove = useStore(canApproveOpenCanvas)
   const { html } = useComposedFrame(frame?.html ?? '')
   const revision = useMemo(() => reviewRevision(html), [html])
+  // An element stamp advances the write version, but does not invalidate reading progress.
+  // Approval always uses the original, unmodified revision above.
+  const reading = useMemo(() => {
+    const clean = html.replace(/ data-doop-id="[a-z0-9]{6}"/g, '')
+    return clean === html ? revision : reviewRevision(clean)
+  }, [html, revision])
+  const key = JSON.stringify([id, frame?.width, frame?.height, frame?.approval?.approvedAt, reading])
+  const [visits, setVisits] = useState<Record<string, Progress>>({})
+  const visit: Visit = {
+    progress: visits[key] ?? blank,
+    update: (change) => setVisits((all) => ({ ...all, [key]: change(all[key] ?? blank) })),
+  }
   const index = queue.indexOf(id)
   if (!frame || index < 0) return null
   return (
@@ -102,14 +136,16 @@ export function FrameReview({ id, queue, readOnly, onSelect, onClose }: Props) {
           Waiting for the saved frame…
         </p>
       ) : (
-        <SavedReview
-          key={JSON.stringify([id, frame.updatedAt, frame.width, frame.height, revision])}
-          frame={frame}
-          html={html}
-          revision={revision}
-          allowed={!readOnly && canApprove}
-          onClose={onClose}
-        />
+        <VisitContext.Provider value={visit}>
+          <SavedReview
+            key={JSON.stringify([id, frame.updatedAt, frame.width, frame.height, revision])}
+            frame={frame}
+            html={html}
+            revision={revision}
+            allowed={!readOnly && canApprove}
+            onClose={onClose}
+          />
+        </VisitContext.Provider>
       )}
     </Modal>
   )
@@ -150,11 +186,11 @@ function SavedReview({
   }, [frame.id, frame.updatedAt, attempt])
   const design = useMemo(() => ({ html, width: frame.width, height: frame.height }), [html, frame.width, frame.height])
   const groups = useMemo(() => (previous === undefined ? [] : reviewGroups(previous, design)), [previous, design])
-  const [selected, setStep] = useState<number>()
-  const [viewed, setViewed] = useState<Set<number>>(() => new Set())
+  const { progress, update } = useContext(VisitContext)!
+  const { selected, viewed = new Set<number>(), saving, error } = progress
+  // Cache paths only. A change of step destroys the preview documents.
+  const [scans] = useState(() => new Map<string, Located[]>())
   const [wipe, setWipe] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState(false)
   const status = useFrameStatuses().find((s) => s.category === 'approved')
   const mayApprove = allowed && !signed && !!status
   const frames = useStore((s) => s.canvas?.frames)
@@ -179,23 +215,20 @@ function SavedReview({
         Loading comparison…
       </p>
     )
-  const step = selected ?? (groups.length === 1 ? 0 : -1)
+  const step = groups.length === 1 ? 0 : selected !== undefined && groups[selected] ? selected : -1
   const group = groups[step]
   const go = (i: number) => {
-    setStep(i)
-    if (i >= 0) setViewed((seen) => new Set(seen).add(i))
-    setError(false)
+    update((p) => ({ ...p, selected: i, viewed: i < 0 ? p.viewed : new Set(p.viewed).add(i) }))
   }
   async function approve() {
     if (!status || !mayApprove || saving) return
-    setSaving(true)
+    update((p) => ({ ...p, saving: true, error: false }))
     const saved = await setFramesStatus([frame], status, { html, revision })
     if (saved) {
       useStore.getState().pushNotice(`${frame.name} approved`)
       onClose()
     } else {
-      setSaving(false)
-      setError(true)
+      update((p) => ({ ...p, saving: false, error: true }))
     }
   }
   return (
@@ -261,6 +294,8 @@ function SavedReview({
             )}
           </div>
         }
+        scans={scans}
+        step={step}
         key={step}
         previous={previous}
         current={design}
@@ -366,6 +401,7 @@ function Destinations({
 }
 
 type Anchor = {
+  visible: boolean
   selector: string
   elementId?: string
   snippet: string
@@ -374,7 +410,9 @@ type Anchor = {
   elementOrigin: { x: number; y: number }
 }
 
-function anchor(el: Element): Anchor {
+function resolveAnchor(doc?: Document, selector?: string): Anchor | undefined {
+  const el = selector && doc?.querySelector(selector)
+  if (!el) return undefined
   const path: string[] = []
   for (let node: Element | null = el; node && node !== el.ownerDocument.documentElement; node = node.parentElement) {
     let n = 1
@@ -383,6 +421,7 @@ function anchor(el: Element): Anchor {
   }
   const r = el.getBoundingClientRect()
   return {
+    visible: visibleTarget(el),
     selector: path.join(' > '),
     elementId: el.getAttribute(DOOP_ATTR.id) ?? undefined,
     snippet: el.outerHTML.slice(0, 400),
@@ -392,7 +431,10 @@ function anchor(el: Element): Anchor {
   }
 }
 
+type Located = { before?: string; after?: string; reason: string }
 function Comparison({
+  scans,
+  step,
   previous,
   current,
   group,
@@ -401,6 +443,8 @@ function Comparison({
   children,
   navigation,
 }: {
+  scans: Map<string, Located[]>
+  step: number
   previous: ApprovalCopy | null
   current: ReviewDesign
   group?: ReviewGroup
@@ -412,11 +456,13 @@ function Comparison({
   const area = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [divider, setDivider] = useState(50)
-  const [zoom, setZoom] = useState<number>()
+  const [zoom, setZoom] = useState<number | 'fit'>()
   const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [targets, setTargets] = useState<Anchor[]>([])
-  const [oldTargets, setOld] = useState<Anchor[]>([])
-  const [which, setWhich] = useState(0)
+  const [documents, setDocuments] = useState<{ old?: Document; now?: Document }>({})
+  const [found, setFound] = useState<Located[]>()
+  const { progress, update } = useContext(VisitContext)!
+  const which = progress.occurrences?.[step] ?? 0
+  const setWhich = (index: number) => update((p) => ({ ...p, occurrences: { ...p.occurrences, [step]: index } }))
   const drag = useRef<{ x: number; y: number } | null>(null)
   useLayoutEffect(() => {
     const el = area.current!
@@ -426,29 +472,60 @@ function Comparison({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
+  const locate = previous && group?.locate
+  useEffect(() => {
+    const { old, now } = documents
+    if (!locate || !old || !now) return
+    let cancelled = false
+    void Promise.all([old.fonts?.ready, now.fonts?.ready]).then(() => {
+      if (cancelled || !old.defaultView || !now.defaultView || !old.body || !now.body) return
+      let changes = scans.get(locate)
+      if (!changes) {
+        changes = renderedChanges(old, now, group?.knownText).map((c) => ({
+          before: c.before && position(c.before),
+          after: c.after && position(c.after),
+          reason: c.reason,
+        }))
+        scans.set(locate, changes)
+      }
+      setFound(changes)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [documents, locate, group?.knownText, scans])
   const stacked = !!previous && !wipe && size.width < 640
   const pair = !!previous && !wipe
   const w = Math.max(1, pair && !stacked ? (size.width - 16) / 2 : size.width)
   const h = Math.max(1, (stacked ? (size.height - 12) / 2 : size.height) - 28)
   const width = Math.max(1, current.width, previous?.width ?? 0),
     height = Math.max(1, current.height, previous?.height ?? 0)
-  const target = targets[which],
-    original = oldTargets[which]
-  const focus = target ?? original
+  const hit = found?.[which]
+  const target = useMemo(
+    () => resolveAnchor(documents.now, hit?.after ?? group?.after[which]),
+    [documents, hit, group, which],
+  )
+  const original = useMemo(
+    () => resolveAnchor(documents.old, hit?.before ?? group?.before[which]),
+    [documents, hit, group, which],
+  )
+  const focus = target?.visible ? target : original?.visible ? original : undefined
   const fit = Math.min(1, w / width, h / height)
-  const scale = zoom ?? (focus ? Math.min(1.35, Math.max(0.8, w / width)) : fit)
-  const reset = (v?: number) => {
+  const scale = zoom === 'fit' ? fit : (zoom ?? (focus ? Math.min(1.35, Math.max(0.8, w / width)) : fit))
+  const reset = (v?: 'fit') => {
     setZoom(v)
     setPan({ x: 0, y: 0 })
   }
   function screen(design: ReviewDesign, old: boolean) {
-    const point = wipe ? focus : old ? (original ?? focus) : (target ?? focus)
+    const candidate = old ? original : target
+    const point = candidate?.visible ? candidate : undefined
+    const center = wipe ? focus : (point ?? focus)
     const offset = (length: number, space: number, center: number, shift: number) => {
       const edge = space - length * scale
       return edge >= 0 ? edge / 2 : Math.max(edge, Math.min(0, space / 2 - center * scale + shift))
     }
-    const x = offset(design.width, w, point?.x ?? design.width / 2, pan.x)
-    const y = offset(design.height, h, point?.y ?? design.height / 2, pan.y)
+    const x = offset(wipe ? width : design.width, w, center?.x ?? width / 2, pan.x)
+    const y = offset(wipe ? height : design.height, h, center?.y ?? height / 2, pan.y)
     const selectors = (old ? group?.before : group?.after) ?? []
     const title = old ? 'Last approval' : 'Current version'
     return (
@@ -496,19 +573,29 @@ function Comparison({
               // Read geometry only. Scripts, navigation of the parent and forms stay sandboxed.
               const doc = e.currentTarget.contentDocument
               if (!doc) return
-              const hits = selectors.flatMap((selector) => {
-                const el = doc.querySelector(selector)
-                return el ? [anchor(el)] : []
-              })
-              if (old) setOld(hits)
-              else setTargets(hits)
+              setDocuments((d) => ({ ...d, [old ? 'old' : 'now']: doc }))
             }}
           />
+          {point && (
+            <div
+              aria-hidden="true"
+              data-review-focus
+              className="pointer-events-none absolute rounded-control"
+              style={{
+                left: x + point.elementOrigin.x * scale - 3,
+                top: y + point.elementOrigin.y * scale - 3,
+                width: Math.max(8, (point.x - point.elementOrigin.x) * 2 * scale + 6),
+                height: Math.max(8, (point.y - point.elementOrigin.y) * 2 * scale + 6),
+                border: '2px solid ' + (old ? '#f58a43' : '#0177d3'),
+                boxShadow: '0 0 0 1px #fff9',
+              }}
+            />
+          )}
         </div>
       </div>
     )
   }
-  const count = Math.max(targets.length, oldTargets.length)
+  const count = found?.length ?? Math.max(group?.after.length ?? 0, group?.before.length ?? 0)
   return (
     <>
       <div
@@ -546,12 +633,23 @@ function Comparison({
               max="100"
               value={divider}
               onChange={(e) => setDivider(Number(e.target.value))}
-              className="absolute inset-x-0 top-7 h-[calc(100%-28px)] w-full cursor-ew-resize opacity-0 focus-visible:opacity-80"
+              style={{ clipPath: 'inset(0 calc(' + (100 - divider) + '% - 22px) 0 calc(' + divider + '% - 22px))' }}
+              className="absolute inset-x-0 top-7 h-[calc(100%-28px)] w-full touch-none cursor-ew-resize opacity-0 focus-visible:opacity-80"
             />
           </>
         )}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
+        {count > 0 && documents.now && documents.old && !focus && (
+          <span role="status">No visible target · showing the full frame</span>
+        )}
+        {found && (
+          <span role="status" className="text-label">
+            {found[which]
+              ? 'Change · ' + found[which].reason.replaceAll('-', ' ')
+              : 'No visible target found · showing the full frame'}
+          </span>
+        )}
         {count > 1 && (
           <BarPill>
             <Button
@@ -599,7 +697,7 @@ function Comparison({
           >
             <PlusIcon />
           </Button>
-          <Button variant="bare" size="sm" onClick={() => reset(fit)}>
+          <Button variant="bare" size="sm" onClick={() => reset('fit')}>
             Fit frame
           </Button>
           {focus && (
@@ -612,7 +710,7 @@ function Comparison({
       <section className="mx-auto w-full max-w-3xl rounded-pill bg-surface shadow-float">
         {children}
         {group ? (
-          <ReviewComments key={which} frame={frame} target={target} navigation={navigation} />
+          <ReviewComments slot={step + '-' + which} key={which} frame={frame} target={target} navigation={navigation} />
         ) : (
           <div className="flex border-t border-line p-3">{navigation}</div>
         )}
@@ -621,35 +719,65 @@ function Comparison({
   )
 }
 
-function ReviewComments({ frame, target, navigation }: { frame: Frame; target?: Anchor; navigation: React.ReactNode }) {
+function ReviewComments({
+  frame,
+  target,
+  navigation,
+  slot,
+}: {
+  frame: Frame
+  target?: Anchor
+  navigation: React.ReactNode
+  slot: string
+}) {
   const comments = useStore((s) => s.comments)
   const canComment = useStore(canCommentOpenCanvas)
-  const [reply, setReply] = useState<string>()
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const { progress, update } = useContext(VisitContext)!
+  const draft = progress.drafts?.[slot]
+  const { reply, busy, failed } = draft ?? {}
+  function write(value: Draft | undefined) {
+    update((p) => ({ ...p, drafts: { ...p.drafts, [slot]: value } }))
+  }
+  function start(reply: string) {
+    if (!draft) write({ reply, target, text: '' })
+  }
+  const replies = useMemo(() => {
+    const byRoot = new Map<string, typeof comments>()
+    for (const c of comments)
+      if (c.parentId) {
+        const rows = byRoot.get(c.parentId) ?? []
+        rows.push(c)
+        byRoot.set(c.parentId, rows)
+      }
+    for (const rows of byRoot.values()) rows.reverse()
+    return byRoot
+  }, [comments])
   const roots = comments.filter(
     (c) =>
       c.frameId === frame.id &&
       !c.parentId &&
-      (target ? !!target.elementId && c.elementId === target.elementId : !c.elementId),
+      (c.id === progress.fallback?.[slot] ||
+        (target ? !!target.elementId && c.elementId === target.elementId : !c.elementId)),
   )
   async function post(text: string, mentions: string[]) {
-    if (busy || !canComment || reply === undefined) return
-    setBusy(true)
+    if (busy || !canComment || !draft) return
+    write({ ...draft, busy: true, failed: false, text })
     try {
-      if (reply) await api.replyComment(reply, text, mentions)
-      else
-        await api.addComment(frame.id, {
-          ...(target ?? { selector: 'body', snippet: '', x: frame.width / 2, y: frame.height / 2 }),
+      if (draft.reply) await api.replyComment(draft.reply, text, mentions)
+      else {
+        const saved = await api.addComment(frame.id, {
+          ...(draft.target ?? { selector: 'body', snippet: '', x: frame.width / 2, y: frame.height / 2 }),
           text,
           mentions,
         })
-      setReply(undefined)
-      setFailed(false)
+        if (draft.target && !saved.elementId) {
+          update((p) => ({ ...p, fallback: { ...p.fallback, [slot]: saved.id } }))
+          useStore.getState().pushNotice('Comment saved on ' + frame.name + ' because the element could not be found.')
+        }
+      }
+      write(undefined)
     } catch {
-      setFailed(true)
-    } finally {
-      setBusy(false)
+      write({ ...draft, text, failed: true, busy: false })
     }
   }
 
@@ -664,41 +792,40 @@ function ReviewComments({ frame, target, navigation }: { frame: Frame; target?: 
                 {c.resolvedAt ? ' · Resolved' : ''}
               </b>
               {canComment && !c.resolvedAt && (
-                <Button size="sm" variant="bare" disabled={busy} onClick={() => setReply(c.id)}>
+                <Button size="sm" variant="bare" disabled={!!draft} onClick={() => start(c.id)}>
                   Reply
                 </Button>
               )}
             </div>
             <p className="break-words">{c.text}</p>
-            {comments
-              .filter((r) => r.parentId === c.id)
-              .reverse()
-              .map((r) => (
-                <p key={r.id} className="pl-3 break-words">
-                  <b>{r.from}</b> {r.text}
-                </p>
-              ))}
+            {replies.get(c.id)?.map((r) => (
+              <p key={r.id} className="pl-3 break-words">
+                <b>{r.from}</b> {r.text}
+              </p>
+            ))}
           </div>
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {canComment && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setReply('')}>
+          <Button size="sm" variant="ghost" disabled={!!draft} onClick={() => start('')}>
             {target ? 'Comment' : 'Comment on frame'}
           </Button>
         )}
         {navigation}
       </div>
-      {reply !== undefined && (
+      {canComment && draft && (
         <div className="absolute bottom-full left-2 z-10 max-h-[50dvh] overflow-auto rounded-pill bg-surface shadow-pop">
           {failed && <p role="alert">Couldn’t send. Try again.</p>}
           <CommentComposer
             key={reply}
+            initialText={draft.text}
+            busy={busy}
+            onDraft={(text) => write({ ...draft, text })}
             placeholder={reply ? 'Reply…' : 'Add a comment…'}
             onSubmit={post}
             onCancel={() => {
-              setReply(undefined)
-              setFailed(false)
+              if (!busy) write(undefined)
             }}
           />
         </div>

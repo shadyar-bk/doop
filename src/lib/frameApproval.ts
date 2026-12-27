@@ -38,7 +38,13 @@ export function useReviewQueue(canvasId: string) {
       isApproved(s.canvas.frames.find((f) => f.id === review.id)?.approval),
   )
   const visible = review && (signed || queue.includes(review.id))
-  if (review && !visible) setReview(null)
+  const deleted = useStore(
+    (s) => !!review && s.canvas?.id === canvasId && !s.canvas.frames.some((f) => f.id === review.id),
+  )
+  if (review && !visible) {
+    // Stay in the queue only on deletion. Signing off still ends the visit.
+    setReview(deleted && !review.signed && queue.length ? { id: queue[0]!, signed: false } : null)
+  }
   return {
     queue,
     openReview,

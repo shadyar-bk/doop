@@ -123,6 +123,14 @@ it('pins the exact approved document apart from history and keeps the signer acr
   })
   setFrameStatus(frame.id, DEFAULT_FRAME_STATUSES[1]!, { id: 'b', name: 'Lee' })
   expect(frame.approval?.approvedBy).toBe('Lee')
+  // A failed replacement write can leave the previous pinned row behind.
+  expect(
+    await approvalSnapshot({
+      ...frame,
+      approval: { ...frame.approval!, lastSignOffAt: first.approval!.approvedAt + 1 },
+    }),
+  ).toBeNull()
+  expect(await approvalSnapshot({ ...frame, approval: { ...frame.approval!, lastSignOffAt: undefined } })).toBeNull()
   expect(await approvalSnapshot(frame)).toMatchObject({ approvedBy: 'Sam', approvedAt: first.approval!.approvedAt })
   expect(await listFrameVersions(frame.id)).toEqual([])
   expect(await getFrameVersion(frame.id, 'approval:' + frame.id)).toBeUndefined()

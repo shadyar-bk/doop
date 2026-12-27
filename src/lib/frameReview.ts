@@ -19,6 +19,8 @@ export interface ReviewGroup {
   to?: string
   frameTarget?: boolean
   values?: [string, string]
+  locate?: 'text' | 'visual'
+  knownText?: string[]
 }
 
 interface Link {
@@ -30,16 +32,37 @@ interface Link {
 }
 
 /* Only numeric positions enter preview CSS. Never interpolate frame text, IDs or URLs. */
-function position(el: Element) {
+const indices = new WeakMap<Element, number>()
+export function position(el: Element) {
   const path: string[] = []
   for (let node: Element | null = el; node?.parentElement; node = node.parentElement) {
-    path.unshift(`:nth-child(${Array.prototype.indexOf.call(node.parentElement.children, node) + 1})`)
+    if (!indices.has(node)) Array.from(node.parentElement.children).forEach((child, i) => indices.set(child, i + 1))
+    path.unshift(`:nth-child(${indices.get(node)})`)
   }
   return 'html>' + path.join('>')
 }
 
-function inspect(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+// Only pair anonymous fields at the same position when their sibling counts agree.
+// Across an insertion or deletion, align unchanged runs from both ends.
+function pairFields(a: Element, b: Element, pairs: Map<Element, string>) {
+  if (a.tagName !== b.tagName) return
+  pairs.set(b, position(a))
+  const left = Array.from(a.children),
+    right = Array.from(b.children)
+  if (left.length === right.length) {
+    left.forEach((child, i) => pairFields(child, right[i]!, pairs))
+    return
+  }
+  let i = 0
+  while (left[i] && right[i] && left[i]!.isEqualNode(right[i]!)) {
+    pairFields(left[i]!, right[i]!, pairs)
+    i++
+  }
+  for (let j = 1; j <= Math.min(left.length, right.length) - i && left.at(-j)!.isEqualNode(right.at(-j)!); j++)
+    pairFields(left.at(-j)!, right.at(-j)!, pairs)
+}
+
+function inspect(doc: Document, pairs?: Map<Element, string>) {
   const links = new Map<string, Link[]>()
   const supplied = doc.querySelectorAll(`[${attr.tokens}],[${attr.componentCss}],[${attr.componentHead}]`)
   const shared = Array.from(supplied, (el) => el.outerHTML)
@@ -82,7 +105,7 @@ function inspect(html: string) {
     const style = el.getAttribute('style')
     if (!text.length && !style) continue
     const selector = position(el)
-    const identity = el.getAttribute(attr.id) || el.id || selector
+    const identity = el.getAttribute(attr.id) || el.id || (pairs ? (pairs.get(el) ?? 'new:' + selector) : selector)
     function field(name: string, value: string, label: string) {
       fields.set(JSON.stringify([el.tagName, identity, name]), { selector, value, label })
     }
@@ -121,8 +144,45 @@ export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesig
     return [note('Review the saved frame', 'No exact approval copy is available. Check the entire saved version.')]
   if (previous.html === current.html && previous.width === current.width && previous.height === current.height)
     return [note('Same saved design', 'The saved document and frame size match the last approval.')]
-  const old = inspect(previous.html)
-  const next = inspect(current.html)
+  const parser = new DOMParser()
+  const a = parser.parseFromString(previous.html, 'text/html')
+  const b = parser.parseFromString(current.html, 'text/html')
+  const pairs = new Map<Element, string>()
+  pairFields(a.body, b.body, pairs)
+  // A new annotation is not a visual edit. Keep removed anchors reviewable.
+  const oldIds = new Set(Array.from(a.querySelectorAll('[' + attr.id + ']'), (el) => el.getAttribute(attr.id)))
+  for (const el of b.querySelectorAll('[' + attr.id + ']')) {
+    const id = el.getAttribute(attr.id)!
+    if (/^[a-z0-9]{6}$/.test(id) && !oldIds.has(id)) el.removeAttribute(attr.id)
+  }
+  if (
+    a.documentElement.isEqualNode(b.documentElement) &&
+    previous.width === current.width &&
+    previous.height === current.height
+  )
+    return [note('Same saved design', 'The design matches the last approval.')]
+  const old = inspect(a)
+  const next = inspect(b, pairs)
+  // A unique, unchanged destination with a renamed label is a copy edit.
+  function unmatched(source: Map<string, Link[]>, other: Map<string, Link[]>) {
+    const keys = new Map<string, string | null>()
+    for (const [key, entries] of source) {
+      if (other.has(key) || !key.startsWith('[[') || entries.length !== 1) continue
+      const link = entries[0]!
+      const dest = JSON.stringify([link.action, link.target])
+      keys.set(dest, keys.has(dest) ? null : key)
+    }
+    return keys
+  }
+  const removed = unmatched(old.links, next.links),
+    added = unmatched(next.links, old.links)
+  for (const [dest, key] of removed) {
+    const other = added.get(dest)
+    if (key && other) {
+      old.links.delete(key)
+      next.links.delete(other)
+    }
+  }
   const groups = new Map<string, ReviewGroup>()
   function change(a?: Link, b?: Link) {
     const link = b ?? a!
@@ -184,7 +244,10 @@ export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesig
   if (previous.width !== current.width || previous.height !== current.height)
     result.push(note('Frame size', `${previous.width} × ${previous.height} → ${current.width} × ${current.height}`))
   if (old.shared !== next.shared)
-    result.push(note('Shared styles changed', 'Compare the styles supplied by components and design tokens.'))
+    result.push({
+      ...note('Shared styles changed', 'Compare the styles supplied by components and design tokens.'),
+      locate: 'visual',
+    })
   let foundText = false
   for (const [key, after] of next.fields) {
     const before = old.fields.get(key)
@@ -197,27 +260,25 @@ export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesig
       values: [before.value, after.value],
     })
   }
-  if (!foundText && old.text !== next.text)
-    result.push(note('Text changed', 'Text was added, removed or reordered. Compare the full frame.'))
+  if (!foundText && old.text !== next.text && old.elements === next.elements)
+    result.push({ ...note('Text changed', 'Text was added, removed or reordered.'), locate: 'text' })
   if (old.markup !== next.markup) {
     const delta = next.elements - old.elements
     const label = delta
       ? `${Math.abs(delta)} ${Math.abs(delta) === 1 ? 'element' : 'elements'} ${delta > 0 ? 'more' : 'fewer'} in the saved frame`
       : 'Compare the design'
-    const inComponent = previous.html.includes(attr.instance) || current.html.includes(attr.instance)
-    result.push(
-      note(
-        label,
-        inComponent
-          ? 'The documents differ. Check shared components as well as the frame itself.'
-          : 'Check both versions for content, layout and style changes.',
-      ),
-    )
+
+    const shared = result.find((g) => g.locate)
+    if (shared) shared.detail += ' ' + label + '. Compare both versions.'
+    else result.push({ ...note(label, 'Compare the highlighted areas in both versions.'), locate: 'visual' })
   }
   if (!result.length)
-    result.push(
-      note('Check the saved frame', 'No specific difference identified. Check the entire frame before approving.'),
-    )
+    result.push({
+      ...note('Check the saved frame', 'No specific difference identified. Check the entire frame before approving.'),
+      locate: 'visual',
+    })
+  const knownText = result.filter((g) => g.label === 'Text changed' && g.values).flatMap((g) => g.after)
+  for (const g of result) if (g.locate === 'visual') g.knownText = knownText
   return result
 }
 
@@ -227,4 +288,131 @@ export function highlighted(html: string, selectors: string[], previous: boolean
     html +
     `<style>${selectors.join(',')}{outline:2px solid ${previous ? '#f58a43' : '#0177d3'}!important;outline-offset:3px!important}</style>`
   )
+}
+
+// Compare the sandboxed documents after style resolution. A rule can change
+// hundreds of lines away from the element it actually paints.
+export function renderedChanges(before: Document, after: Document, knownText: string[] = []) {
+  const hits: { before?: Element; after?: Element; reason: string }[] = []
+  const props = [
+    'background-color',
+    'background-image',
+    'color',
+    'box-shadow',
+    'border-color',
+    'border-width',
+    'border-style',
+    'outline',
+    'mask-image',
+    'object-fit',
+    'background-position',
+    'background-size',
+    'border-radius',
+    'opacity',
+    'visibility',
+    'transform',
+    'font-family',
+    'font-style',
+    'font-size',
+    'font-weight',
+    'line-height',
+    'letter-spacing',
+    'text-decoration',
+    'text-transform',
+    'fill',
+    'stroke',
+    'filter',
+    'clip-path',
+    'padding',
+    'margin',
+    'gap',
+    'width',
+    'height',
+    'display',
+    'position',
+    'order',
+    'flex-direction',
+    'grid-template-columns',
+    'grid-template-rows',
+    'grid-area',
+    'right',
+    'bottom',
+    'translate',
+    'rotate',
+    'scale',
+    'z-index',
+    'top',
+    'left',
+    'justify-content',
+    'align-items',
+  ]
+  const listed = new Set(knownText)
+  const markers: typeof hits = []
+  function pseudo(a: Element, b: Element) {
+    for (const part of ['::before', '::after']) {
+      const l = before.defaultView!.getComputedStyle(a, part)
+      const r = after.defaultView!.getComputedStyle(b, part)
+      if (
+        l.content !== r.content ||
+        (l.content !== 'none' && props.some((k) => l.getPropertyValue(k) !== r.getPropertyValue(k)))
+      )
+        return part
+    }
+  }
+  const visible = visibleTarget
+  function compare(a: Element, b: Element) {
+    if (a.matches('style,script,template,noscript,defs')) return
+    const left = before.defaultView!.getComputedStyle(a)
+    const right = after.defaultView!.getComputedStyle(b)
+    const prop = props.find((key) => left.getPropertyValue(key) !== right.getPropertyValue(key))
+    const changed = ['src', 'srcset', 'alt', 'placeholder', 'poster', 'value', 'd', 'aria-label'].find(
+      (key) => a.getAttribute(key) !== b.getAttribute(key),
+    )
+    const text = (el: Element) =>
+      Array.from(el.childNodes)
+        .filter((n) => n.nodeType === 3)
+        .map((n) => n.textContent?.trim())
+        .join('')
+    const reason =
+      changed ||
+      (a.tagName !== b.tagName
+        ? 'element'
+        : text(a) !== text(b) && !listed.has(position(b))
+          ? 'content'
+          : prop || pseudo(a, b))
+    if (!reason && a.getAttribute(attr.id) !== b.getAttribute(attr.id) && visible(a) && visible(b))
+      markers.push({ before: a, after: b, reason: 'comment anchor changed · no detected style difference' })
+    const start = hits.length
+    const children = (el: Element) =>
+      Array.from(el.children).filter((x) => !x.matches('style,script,template,noscript,defs'))
+    const old = children(a),
+      next = children(b)
+    // Match a common suffix so inserting one item doesn't flag everything below it.
+    let end = 0
+    if (old.length !== next.length)
+      while (
+        end < Math.min(old.length, next.length) &&
+        old[old.length - 1 - end]!.isEqualNode(next[next.length - 1 - end]!)
+      )
+        end++
+    for (let i = 0; i < Math.max(old.length, next.length) - end; i++) {
+      const x = i < old.length - end ? old[i] : undefined,
+        y = i < next.length - end ? next[i] : undefined
+      if (x && y) compare(x, y)
+      else if (x ? visible(x) : y && visible(y))
+        hits.push({ before: x, after: y, reason: x ? 'removed element' : 'added element' })
+    }
+    for (let i = 1; i <= end; i++) compare(old[old.length - i]!, next[next.length - i]!)
+    // Prefer a changed child over the resulting resize of its container.
+    if (reason && (hits.length === start || (reason !== 'width' && reason !== 'height')) && (visible(a) || visible(b)))
+      hits.push({ before: visible(a) ? a : undefined, after: visible(b) ? b : undefined, reason })
+  }
+  compare(before.body, after.body)
+  return hits.length ? hits : markers
+}
+
+export function visibleTarget(el: Element) {
+  if (!el.checkVisibility) return true
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0 && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
 }

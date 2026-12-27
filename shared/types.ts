@@ -64,6 +64,8 @@ export interface FrameApproval {
   /** a design edit moved the frame out of a sign-off; the attribution is the
    *  sign-off it lost */
   reopened?: boolean
+  /** Exact sign-off retained across manual status moves. */
+  lastSignOffAt?: number
   /** who set the status (for a sign-off, who approved) */
   approvedBy: string
   approvedByUserId: string

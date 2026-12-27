@@ -122,8 +122,13 @@ export function statusView(
   return { status: status.name, statusCategory: status.category, approvalStatus: legacyApprovalStatus(status.category) }
 }
 
-/** Who moves a frame to a status, and the version of it they saw. */
+/** The last sign-off, independent of who manually moved the frame to review. */
+export function signOffTime(approval?: FrameApproval | null) {
+  return isApproved(approval) || isReopened(approval) ? approval?.approvedAt : approval?.lastSignOffAt
+}
+
 export interface StatusSetter {
+  previous?: FrameApproval | null
   user: { id: string; name: string }
   /** the agent that set it for the person, when one did */
   agentName?: string
@@ -139,7 +144,9 @@ export function statusRecord(
   by: StatusSetter,
 ): FrameApproval | null {
   if (clearsStatus(status, statuses)) return null
+  const prior = signOffTime(by.previous)
   return {
+    ...(!isSignOff(status.category) && prior !== undefined ? { lastSignOffAt: prior } : {}),
     status: legacyApprovalStatus(status.category),
     statusId: status.id,
     category: status.category,

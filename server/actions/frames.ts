@@ -300,6 +300,7 @@ export const setFrameStatus = atomic(function setFrameStatus(
   const approval = adopted
     ? (adopted.approval ?? null)
     : statusRecord(status, statuses, {
+        previous: current.approval,
         user,
         agentName: agent?.name,
         at: Math.max(Date.now(), current.updatedAt + 1),

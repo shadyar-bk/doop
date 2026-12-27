@@ -1,4 +1,4 @@
-import { isApproved, isReopened } from '../../shared/frameStatuses.ts'
+import { signOffTime } from '../../shared/frameStatuses.ts'
 import { awaited, swallow, stopRetryDelays, writeCounts, waitForWrites } from './writes/lifecycle.ts'
 import { componentCount, componentWritePending, pendingComponentWrites } from './writes/componentQueue.ts'
 import { forgetRevisionsFiled, noteStored } from './writes/componentRows.ts'
@@ -610,25 +610,15 @@ function historyOf(frameId: string) {
 }
 
 export async function approvalSnapshot(frame: Frame) {
-  const { id, canvasId, approval, createdAt } = frame
-  if (!approval) return null
+  const { id, canvasId } = frame
+  const signedAt = signOffTime(frame.approval)
+  if (signedAt === undefined) return null
   await pendingVersionWrites((key) => key === id)
   const v = t.frameVersions
   const [row] = await db
     .select({ html: v.html, width: v.width, height: v.height, approvedBy: v.savedBy, approvedAt: v.savedAt })
     .from(v)
-    .where(
-      and(
-        eq(v.id, approvalId(id)),
-        eq(v.frameId, id),
-        eq(v.canvasId, canvasId),
-        // Moving a frame to review by hand records the mover and time of
-        // that move. The pinned sign-off alone identifies the actual reviewer.
-        isApproved(approval) || isReopened(approval)
-          ? eq(v.savedAt, approval.approvedAt)
-          : sql`${v.savedAt} between ${createdAt} and ${approval.approvedAt}`,
-      ),
-    )
+    .where(and(eq(v.id, approvalId(id)), eq(v.frameId, id), eq(v.canvasId, canvasId), eq(v.savedAt, signedAt)))
   return row ?? null
 }
 

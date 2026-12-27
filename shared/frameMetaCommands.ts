@@ -294,6 +294,7 @@ function approve(
   if (renew && (!same || !isSignOff(target.category))) return { ok: false, conflict: before }
   if (same && !renew) return { ok: true, frames: [before], wrote: false, ...nothing }
   const approval = statusRecord(target, statuses, {
+    previous: before.approval,
     user,
     agentName: via,
     at: Math.max(now(), before.updatedAt + 1),
