@@ -126,6 +126,20 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await expect.poll(async () => (await state()).snapGuides).toHaveLength(0)
   })
 
+  it('does not overwrite a newer resize when a group move arrives late', async () => {
+    const moves = ['a', 'b'].map((id) =>
+      page.waitForRequest((r) => r.method() === 'PATCH' && new URL(r.url()).pathname === '/api/frames/' + id),
+    )
+    await dragToSnap()
+    await page.mouse.up()
+    for (const request of await Promise.all(moves)) {
+      const patch = JSON.parse(request.postData()!)
+      expect(patch.x).toBe(200)
+      expect(patch).not.toHaveProperty('width')
+      expect(patch).not.toHaveProperty('height')
+    }
+  })
+
   it('puts the group back and clears its guides when Escape ends the drag', async () => {
     await dragToSnap()
     expect((await state()).snapGuides).not.toHaveLength(0)
