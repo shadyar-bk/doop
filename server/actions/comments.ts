@@ -1,3 +1,4 @@
+import { claimed, changeInbox, type Lease } from '../commentInbox.ts'
 import { findMentions, type Mentionable, type ResolvedMentions } from '../../shared/personMentions.ts'
 import { nanoid } from 'nanoid'
 import { atomic, recordUndo } from '../journal.ts'
@@ -66,6 +67,7 @@ export const moveComment = atomic(async function moveComment(
   list.forEach((c, i) => {
     if (c.id !== root.id && c.parentId !== root.id) return
     const {
+      inbox: _inbox,
       frameId: _frameId,
       elementId: _elementId,
       elementOrigin: _elementOrigin,
@@ -121,6 +123,7 @@ export function editComment(
     if (before.length !== after.length || before.some((name, i) => name !== after[i])) return 'mentions_changed'
   }
   edit(c).text = text
+  delete c.inbox
   c.editedAt = Math.max(Date.now(), (c.editedAt ?? c.at) + 1)
   stored.saveComment(c)
   broadcast(c.canvasId, { type: 'comment', comment: c })
@@ -162,15 +165,31 @@ export async function replyToComment(
   fromUserId?: string,
   kind: ActorKind = 'user',
   mentions?: ResolvedMentions,
+  lease?: Lease,
 ): Promise<ElementComment | undefined> {
   await locateComment(commentId)
+  return replyLoaded(commentId, text, from, fromUserId, kind, mentions, lease)
+}
+const replyLoaded = atomic(function replyLoaded(
+  commentId: string,
+  text: string,
+  from: string,
+  fromUserId: string | undefined,
+  kind: ActorKind,
+  mentions?: ResolvedMentions,
+  lease?: Lease,
+) {
+  const assignment = lease && claimed(lease)
+  if (lease && assignment?.id !== commentId) return
   /* checked and posted with nothing in between: a resolve cannot close the thread meanwhile */
   const open = openLoadedThread(commentId)
   if (!open) return undefined
   const anchor = replyAnchor(open)
   if (!anchor) return undefined
-  return postComment(open.root.canvasId, anchor, text, from, fromUserId, kind, open.root.id, mentions)
-}
+  const reply = postComment(open.root.canvasId, anchor, text, from, fromUserId, kind, open.root.id, mentions)
+  if (reply && assignment?.inbox) changeInbox(assignment, { ...assignment.inbox, state: 'answered', replyId: reply.id })
+  return reply
+})
 
 function replyAnchor({ root, frame }: { root: ElementComment; frame?: Frame }): CommentAnchor | undefined {
   if (frame) {

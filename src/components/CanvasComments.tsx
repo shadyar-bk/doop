@@ -1,3 +1,4 @@
+import { inboxMention } from '../../shared/commentInbox'
 import { useEffect, useRef } from 'react'
 import { colorFor, type ElementComment } from '../../shared/types'
 import { canvasPages } from '../../shared/pages'
@@ -84,7 +85,13 @@ export function CanvasComments({
     if (!canvasId || !pageId || !composeAt) return
     api
       .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text, mentions })
-      .then(() => posthog.capture('canvas_comment_created'))
+      .then((c) => {
+        posthog.capture('canvas_comment_created')
+        if (inboxMention(text.trim()) && !c.forAgent && useStore.getState().canvas?.id === c.canvasId) {
+          useStore.getState().upsertComment(c)
+          useStore.getState().setOpenCommentThread(c.id)
+        }
+      })
       .catch(reportLimit)
     onComposeDone()
   }

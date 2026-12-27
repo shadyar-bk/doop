@@ -1,3 +1,4 @@
+import { inboxMention } from '../../shared/commentInbox'
 import { createPortal } from 'react-dom'
 import {
   useContext,
@@ -176,7 +177,10 @@ export function PrototypeComments({
         y: point.y,
         elementOrigin: { x: hit.rect.x, y: hit.rect.y },
       })
-      .then(() => posthog.capture('element_comment_created', { via: 'prototype' }))
+      .then((c) => {
+        posthog.capture('element_comment_created', { via: 'prototype' })
+        if (inboxMention(text.trim()) && !c.forAgent) setOpenThread(c.id)
+      })
       .catch((err) => {
         if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
         else onNotice(errorMessage(err, t('stage.commentFailed')))

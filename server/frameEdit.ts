@@ -47,6 +47,7 @@ interface Rewrite<Result> {
   commit: (edit: PreparedEdit) => Result
   refused: (why: Refused) => Result
   gone: () => Result
+  reauthorize?: () => Promise<void>
   /** throws where the write must not be made over a newer frame */
   overtaken?: () => void
 }
@@ -99,17 +100,22 @@ export function createWithWorker(
 
 export function editWithWorker(
   frame: Frame,
-  { frameId, actor, find, replace, inline }: EditFrameHtmlCommand,
+  { frameId, actor, find, replace, inline, inbox }: EditFrameHtmlCommand,
   here: () => EditFrameHtmlResult,
+  beforeCommit: () => void,
+  reauthorize?: () => Promise<void>,
 ): EditFrameHtmlResult | Promise<EditFrameHtmlResult> {
   return rewrite<EditFrameHtmlResult>({
     canvasId: frame.canvasId,
     frame,
-    change: { find, replace },
+    // A pin authorizes one literal span of stored source, never another display form.
+    change: inbox ? { incoming: frame.html.replace(find, () => replace), inline } : { find, replace },
+    reauthorize,
     actor,
     lane: 'agent',
     here,
     commit(preparedEdit) {
+      beforeCommit()
       const written = updateFrame(frameId, {}, actor, { preparedEdit })
       return written ? { ok: true, frame: written } : { ok: false, missing: true }
     },
@@ -147,6 +153,7 @@ function rewrite<Result>(write: Rewrite<Result>): Result | Promise<Result> {
     },
     gone: write.gone,
     overtaken: write.overtaken,
+    beforeCommit: write.reauthorize,
   })
 }
 

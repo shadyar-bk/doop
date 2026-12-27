@@ -1,6 +1,9 @@
+import { inboxMention } from '../../shared/commentInbox'
+import { CommentInbox } from './CommentInbox'
+import { authClient } from '../lib/auth'
 import { useMemo, useRef, useState } from 'react'
 import { colorFor } from '../../shared/types'
-import { canCommentOpenCanvas, useStore } from '../lib/store'
+import { canEditOpenCanvas, canCommentOpenCanvas, useStore } from '../lib/store'
 import { api } from '../lib/api'
 import { posthog } from '../lib/posthog'
 import { timeAgo } from '../lib/time'
@@ -109,6 +112,8 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
   const resolved = threadState(thread) === 'resolved'
   /* a view link reads threads; it neither replies nor resolves */
   const canComment = useStore(canCommentOpenCanvas)
+  const canAssign = useStore(canEditOpenCanvas)
+  const userId = authClient.useSession().data?.user.id
   const t = useT()
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -222,6 +227,15 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {!resolved &&
+        [root, ...thread.replies].map((c) =>
+          c.authorKind === 'user' && !c.resolvedAt && !c.forAgent && inboxMention(c.text) ? (
+            <div className="pl-[28px]" key={c.id + (c.inbox?.generation ?? c.text)}>
+              {c.parentId && <p className="truncate text-caption">{c.text}</p>}
+              <CommentInbox comment={c} canAssign={canAssign && userId === c.fromUserId} />
+            </div>
+          ) : null,
+        )}
       {resolved && thread.replies.length > 0 && (
         <Disclosure
           label={t('stage.replies', { count: thread.replies.length })}

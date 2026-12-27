@@ -31,7 +31,20 @@ import { parseCardScope } from '../../shared/cardScope.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { nanoid } from 'nanoid'
-import { and, desc, eq, getTableColumns, inArray, isNotNull, isNull, ne, notExists, notInArray, sql } from 'drizzle-orm'
+import {
+  or,
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  notInArray,
+  sql,
+} from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
 import { pendingActorRevoke } from '../accessReads.ts'
@@ -1293,6 +1306,7 @@ async function writeComment(c: ElementComment): Promise<void> {
     text: c.text,
     at: c.at,
     forAgent: c.forAgent ?? false,
+    inbox: c.inbox ?? null,
     targetAgent: c.targetAgent ?? null,
     claimedBy: c.claimedBy ?? null,
     claimedAt: c.claimedAt ?? null,
@@ -1320,6 +1334,7 @@ async function writeComment(c: ElementComment): Promise<void> {
         x: row.x,
         y: row.y,
         /* a request handed back to the person is no longer the agent's */
+        inbox: row.inbox,
         forAgent: row.forAgent,
         claimedBy: row.claimedBy,
         claimedAt: row.claimedAt,
@@ -1352,6 +1367,7 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
     ...(row.fromUserId != null ? { fromUserId: row.fromUserId } : {}),
     text: row.text,
     at: row.at,
+    ...(row.inbox ? { inbox: row.inbox } : {}),
     ...(row.forAgent ? { forAgent: true } : {}),
     ...(row.authorKind ? { authorKind: row.authorKind } : {}),
     ...(row.editedAt != null ? { editedAt: row.editedAt } : {}),
@@ -1369,12 +1385,20 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
 /** A canvas's newest `COMMENTS_KEPT` comments, newest first, with the writes still on their way. */
 export async function readComments(canvasId: string): Promise<ElementComment[]> {
   await pendingRowWrites(canvasId, t.comments)
+  const c = t.comments
+  const recent = db
+    .select({ id: c.id })
+    .from(c)
+    .where(eq(c.canvasId, canvasId))
+    .orderBy(desc(c.at))
+    .limit(COMMENTS_KEPT)
+  const open = and(eq(c.canvasId, canvasId), isNotNull(c.inbox), isNull(c.resolvedAt))
+  const roots = db.select({ id: c.parentId }).from(c).where(open)
   const rows = await db
     .select()
-    .from(t.comments)
-    .where(eq(t.comments.canvasId, canvasId))
-    .orderBy(desc(t.comments.at))
-    .limit(COMMENTS_KEPT)
+    .from(c)
+    .where(and(eq(c.canvasId, canvasId), or(inArray(c.id, recent), open, inArray(c.id, roots))))
+    .orderBy(desc(c.at))
   return rows.map(commentOf)
 }
 

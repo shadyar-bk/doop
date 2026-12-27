@@ -8,9 +8,11 @@ import { resolveCommentMentions, threadAuthorIds } from '../../canvasPeople.ts'
 import * as allowance from '../../allowance.ts'
 import { text, err } from '../responses.ts'
 import { describeFeedback } from '../feedback.ts'
+import { registerInbox } from './commentInbox.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
 export function registerCollaborationTools(server: McpServer, ctx: ToolContext): void {
+  registerInbox(server, ctx)
   const { ownerId, actorFrom, canvasFor, frameFor, noCanvas, noFrame, withFeedback, arrive, sharedHandler } = ctx
 
   const noComment = (id: string) => err(`no comment with id ${id} on this canvas`)

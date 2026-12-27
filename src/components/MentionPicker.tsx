@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { inboxMention } from '../../shared/commentInbox'
 import { mentionedRole, type AgentRole, type Roster } from '../../shared/agents'
 import {
   AGENT_PICK,
@@ -29,19 +30,30 @@ import { RoleMark } from './RoleMark'
 
 const MAX_OPTIONS = 6
 
-type MentionOption = { kind: 'person'; person: CanvasPerson } | { kind: 'agent'; role: AgentRole }
+type MentionOption =
+  | { kind: 'inbox'; name: string }
+  | { kind: 'person'; person: CanvasPerson }
+  | { kind: 'agent'; role: AgentRole }
 
-const handleOf = (o: MentionOption) => (o.kind === 'person' ? o.person.name : o.role.id)
-const keyOf = (o: MentionOption) => (o.kind === 'person' ? `p:${o.person.id}` : `a:${o.role.id}`)
+const handleOf = (o: MentionOption) => (o.kind === 'person' ? o.person.name : o.kind === 'inbox' ? o.name : o.role.id)
+const keyOf = (o: MentionOption) => (o.kind === 'person' ? `p:${o.person.id}` : `${o.kind}:${handleOf(o)}`)
 
-function optionsFor(query: string, people: CanvasPerson[], roster: Roster): MentionOption[] {
+function optionsFor(query: string, people: CanvasPerson[], roster: Roster, external: boolean): MentionOption[] {
   const found: MentionOption[] = [
     ...people.filter((p) => nameMatches(p.name, query)).map((person) => ({ kind: 'person' as const, person })),
     ...roster
-      .filter((role) => nameMatches(role.id, query) || nameMatches(role.name, query))
+      .filter(
+        (role) =>
+          (!external || !inboxMention('@' + role.id)) && (nameMatches(role.id, query) || nameMatches(role.name, query)),
+      )
       .map((role) => ({ kind: 'agent' as const, role })),
   ]
-  return found.slice(0, MAX_OPTIONS)
+  const chats: MentionOption[] = external
+    ? ['MCP', 'Codex', 'Claude']
+        .filter((name) => nameMatches(name, query) && !mentionedRole('@' + name, roster))
+        .map((name) => ({ kind: 'inbox', name }))
+    : []
+  return [...found.slice(0, MAX_OPTIONS - chats.length), ...chats]
 }
 
 type Field = HTMLTextAreaElement | HTMLInputElement
@@ -106,7 +118,9 @@ export function useMentionPicker({
   const placing = useRef<number | null>(null)
 
   const active = caret === null || caret > value.length ? null : activeMentionQuery(value, caret)
-  const options = active ? optionsFor(active.query, people, canAskAgents ? roster : []) : []
+  const options = active
+    ? optionsFor(active.query, people, canAskAgents ? roster : [], canAskAgents && active.start === 0)
+    : []
   const shut =
     !!active &&
     !!closed &&
@@ -126,7 +140,7 @@ export function useMentionPicker({
     setCaret(at)
     setHighlight(0)
     setClosed({ start: active.start, query: `${handle} ` })
-    const choice = { name: handle, id: option.kind === 'person' ? option.person.id : `${AGENT_PICK}${option.role.id}` }
+    const choice = { name: handle, id: option.kind === 'person' ? option.person.id : `${AGENT_PICK}${handle}` }
     const picks = [...chosen.filter((o) => o.name.toLowerCase() !== handle.toLowerCase()), choice]
     if (persistedPicks) persistedPicks.onPick(picks)
     else setLocalPicks(picks)
@@ -191,7 +205,9 @@ export function useMentionPicker({
           <div key={keyOf(option)}>
             {first && (
               <div className="px-2 pt-1 pb-0.5 text-caption text-ink-faint">
-                {t(option.kind === 'person' ? 'stage.mentionPeople' : 'stage.mentionAgents')}
+                {option.kind === 'inbox'
+                  ? t('stage.inboxChats')
+                  : t(option.kind === 'person' ? 'stage.mentionPeople' : 'stage.mentionAgents')}
               </div>
             )}
             <Pressable
@@ -208,11 +224,13 @@ export function useMentionPicker({
             >
               {option.kind === 'person' ? (
                 <Avatar name={option.person.name} image={option.person.image} size={18} />
-              ) : (
+              ) : option.kind === 'agent' ? (
                 <RoleMark role={option.role} size={16} />
+              ) : (
+                <span aria-hidden>@</span>
               )}
               <span className="min-w-0 truncate">
-                {option.kind === 'person' ? option.person.name : `@${option.role.id}`}
+                {option.kind === 'person' ? option.person.name : `@${handleOf(option)}`}
               </span>
               {option.kind === 'agent' && (
                 <span className="ml-auto min-w-0 truncate text-caption text-ink-faint">{option.role.name}</span>

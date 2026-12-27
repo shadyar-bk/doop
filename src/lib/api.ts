@@ -1325,10 +1325,17 @@ export const api = {
   addCanvasComment: (
     canvasId: string,
     input: { pageId: string; x: number; y: number; text: string; mentions?: string[] },
-  ) => req(`/api/canvases/${canvasId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
+  ) => req<ElementComment>(`/api/canvases/${canvasId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** `mentions`: the people picked from the @ list, for names several share */
   replyComment: (commentId: string, text: string, mentions: string[] = []) =>
     req(`/api/comments/${commentId}/replies`, { method: 'POST', body: JSON.stringify({ text, mentions }) }),
+  inboxChoices: (id: string) =>
+    req<{ choices: import('../../shared/commentInbox').Recipient[]; version: string }>(`/api/comments/${id}/inbox`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  assignComment: (id: string, version: string, recipient: string | null) =>
+    req<ElementComment>(`/api/comments/${id}/inbox`, { method: 'POST', body: JSON.stringify({ version, recipient }) }),
   editComment: (comment: ElementComment, text: string) =>
     req<ElementComment>(`/api/comments/${comment.id}`, {
       method: 'PATCH',

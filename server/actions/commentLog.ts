@@ -1,7 +1,8 @@
+import { retainedComments } from '../../shared/commentInbox.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import type { ElementComment } from '../../shared/types.ts'
-import { prepend, dropKey } from './effects.ts'
+import { setKey, dropKey } from './effects.ts'
 
 /* ------------------------------------------------------------------ */
 /* Comments: pinned to a specific element inside a frame, or to a      */
@@ -117,7 +118,7 @@ export function dropComments(canvasId: string) {
 }
 
 export function prependComment(canvasId: string, comment: ElementComment) {
-  prepend(commentLog, canvasId, comment)
+  setKey(commentLog, canvasId, retainedComments([comment, ...loadedComments(canvasId)]))
 }
 
 export function commentLists() {

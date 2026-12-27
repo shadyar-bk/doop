@@ -1,3 +1,5 @@
+import { hasInboxLead, inboxMention } from '../../shared/commentInbox'
+import { CommentInbox } from './CommentInbox'
 import {
   useContext,
   useEffect,
@@ -402,7 +404,7 @@ export function CommentComposer({
     [],
   )
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
-  const send = () => text.trim() && onSubmit(text, mentions.picked(text))
+  const send = () => text.trim() && !conflict && onSubmit(text, mentions.picked(text))
   const canvasId = useStore((s) => s.canvas?.id)
   const skillMenu = useSkillMenu({ from: canvasId ? { canvasId } : undefined, text, setText, inputRef: taRef })
   /* @mention a resident agent to route the comment to it; without one the
@@ -410,6 +412,7 @@ export function CommentComposer({
   const roster = useRoster()
   const canAskAgents = useStore(canEditOpenCanvas)
   const mentioned = useAgentMention(text, mentions.picked(text))
+  const conflict = hasInboxLead(text) && (!!mentioned || !inboxMention(text.trim()))
   return (
     <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
       <div className="relative">
@@ -440,22 +443,31 @@ export function CommentComposer({
         />
         {mentions.list}
       </div>
-      {!mentioned && canAskAgents && (
-        /* Leave room inside the scrollport for the pills' shadow outlines and focus rings. */
-        <div className="-mx-1 mb-2 flex max-h-[124px] flex-wrap gap-1 overflow-y-auto p-1">
-          {roster.map((role) => (
-            <Button
-              key={role.id}
-              variant="ghost"
-              size="pill"
-              className="border-dashed px-2 font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
-              title={`${role.name} — ${role.blurb}`}
-              onClick={() => setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
-            >
-              <RoleMark role={role} size={13} /> @{role.id}
-            </Button>
-          ))}
-        </div>
+      {conflict ? (
+        <p role="alert">{t('stage.inboxConflict')}</p>
+      ) : canAskAgents && inboxMention(text.trim()) ? (
+        <p className="mb-1 text-caption text-ink-soft">{t('stage.inboxAfter')}</p>
+      ) : (
+        !mentioned &&
+        canAskAgents && (
+          /* Leave room inside the scrollport for the pills' shadow outlines and focus rings. */
+          <div className="-mx-1 mb-2 flex max-h-[124px] flex-wrap gap-1 overflow-y-auto p-1">
+            {roster
+              .filter((role) => text.trim() || !inboxMention('@' + role.id))
+              .map((role) => (
+                <Button
+                  key={role.id}
+                  variant="ghost"
+                  size="pill"
+                  className="border-dashed px-2 font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
+                  title={`${role.name} — ${role.blurb}`}
+                  onClick={() => setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
+                >
+                  <RoleMark role={role} size={13} /> @{role.id}
+                </Button>
+              ))}
+          </div>
+        )
       )}
       <div className="flex items-center justify-end gap-2">
         {mentioned && (
@@ -468,7 +480,7 @@ export function CommentComposer({
           variant="solid"
           size="pill"
           className="px-3.5 py-[5px] text-label/4"
-          disabled={!text.trim()}
+          disabled={!text.trim() || conflict}
           onClick={send}
         >
           {t('stage.post')}
@@ -576,6 +588,13 @@ export function CommentThread({
                     <span className="text-caption text-ink-faint"> ({t('stage.commentEdited').toLowerCase()})</span>
                   )}
                 </div>
+              )}
+              {!editing && c.authorKind === 'user' && !c.forAgent && !c.resolvedAt && inboxMention(c.text) && (
+                <CommentInbox
+                  key={c.inbox?.generation ?? c.text}
+                  comment={c}
+                  canAssign={canEdit && userId === c.fromUserId}
+                />
               )}
               {c.failedAt ? (
                 <div className="mt-1 flex items-center gap-2 text-caption text-accent-ink">
