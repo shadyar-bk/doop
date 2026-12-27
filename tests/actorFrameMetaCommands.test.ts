@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { reviewRevision } from '../shared/reviewRevision.ts'
 import type { ComponentDef } from '../shared/components.ts'
 import type { FrameFields } from '../shared/frameFields.ts'
 import type { FrameMetaCommand, FrameMetaOutcome } from '../shared/frameMetaCommands.ts'
@@ -270,6 +271,37 @@ describe.skipIf(!!sqliteUnavailable)('a frame command run by the server and as a
   })
 
   describe('sign-off', () => {
+    it.each(['width', 'height'] as const)('rejects a live %s preview at the saved timestamp', async (axis) => {
+      const frame = frameOf(other)
+      const preview = { ...frame, [axis]: frame[axis] + 1 }
+      const command = {
+        type: 'set-approval' as const,
+        frameId: other,
+        ready: true,
+        user: ada,
+        ifUpdatedAt: frame.updatedAt,
+        reviewRevision: reviewRevision(frame.html, preview.width, preview.height),
+      }
+      const run = await bothHosts({ ...command, by: ada.name }, command)
+      expect(run.server).toBeInstanceOf(FrameVersionConflict)
+      expect(run.actor).toEqual({ ok: false, conflict: fieldsOf(frame) })
+    })
+
+    it('accepts a guided approval of the saved size on both hosts', async () => {
+      const frame = frameOf(other)
+      const command = {
+        type: 'set-approval' as const,
+        frameId: other,
+        ready: true,
+        user: ada,
+        ifUpdatedAt: frame.updatedAt,
+        reviewRevision: reviewRevision(frame.html, frame.width, frame.height),
+      }
+      const run = await bothHosts({ ...command, by: ada.name }, command)
+      expectSameFrames(run.actor, [other])
+      expect(frameOf(other).approval?.category).toBe('approved')
+    })
+
     it('rejects changed rendering even when the saved timestamp still matches', async () => {
       const command = {
         type: 'set-approval' as const,

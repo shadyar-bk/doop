@@ -1047,7 +1047,7 @@ function checkCommand(canvasId: string, command: CanvasWrite) {
     (('status' in command &&
       !actions.frameStatusesFor(canvasId).some((s) => s.id === command.status.id && s.category === 'approved')) ||
       actions.isFrameStreaming(frame.id) ||
-      reviewRevision(composedHtml(canvasId, frame.html)) !== command.reviewRevision)
+      reviewRevision(composedHtml(canvasId, frame.html), frame.width, frame.height) !== command.reviewRevision)
   )
     throw new FrameVersionConflict(frame)
   if ('ifUpdatedAt' in command && command.ifUpdatedAt !== undefined && frame.updatedAt !== command.ifUpdatedAt)
