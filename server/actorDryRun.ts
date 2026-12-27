@@ -163,6 +163,7 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
     case 'agent-approval':
       return {
         ...pick(command, ['type', 'frameId', 'status', 'user']),
+        ...(command.ifUpdatedAt !== undefined ? { ifUpdatedAt: command.ifUpdatedAt } : {}),
         ...(before.target
           ? {
               targetId: before.target.id,

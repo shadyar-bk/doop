@@ -247,6 +247,35 @@ it('requires another review when an earlier design is restored', async () => {
   expect(restored.frame.approval.status).toBe('needs_review')
 })
 
+it('renews the pinned comparison in place and refuses later edits, drafts and status changes', async () => {
+  const { frame } = await create()
+  const refresh = (f: Frame, status = 'approved') =>
+    agent.callTool({
+      name: 'set_frame_approval',
+      arguments: {
+        frame_id: f.id,
+        status,
+        agent_name: 'Reviewer',
+        refresh_if_updated_at: new Date(f.updatedAt).toISOString(),
+      },
+    })
+  expect((await refresh(frame)).isError).toBe(true)
+  const first = await approve(frame)
+  expect((await refresh(first, 'draft')).isError).toBe(true)
+  expect((await refresh(first)).isError).toBeFalsy()
+  const next = await read(first)
+  expect(next.approval?.approvedAt).toBeGreaterThan(first.approval!.approvedAt)
+  expect(next.approval?.approvedFrameUpdatedAt).toBe(first.updatedAt)
+  const saved = await (await owner.get('/api/frames/' + frame.id + '/approval')).json()
+  expect(saved.snapshot).toMatchObject({ html: frame.html, approvedAt: next.approval!.approvedAt })
+  await owner.patch('/api/frames/' + frame.id, { html: '<h1>Edited</h1>' })
+  expect((await refresh(next)).isError).toBe(true)
+  const edited = await read(frame)
+  expect((await refresh(edited)).isError).toBe(true)
+  expect(edited.approval?.reopened).toBe(true)
+  expect((await (await owner.get('/api/frames/' + frame.id + '/approval')).json()).snapshot.html).toBe(frame.html)
+})
+
 it('persists current approvals and stale approvals through a server restart', async () => {
   const { frame } = await create()
   const { frame: stale } = await create()

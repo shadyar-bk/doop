@@ -159,18 +159,24 @@ async function click(text: string) {
   await act(async () => button(text)!.click())
 }
 async function check() {
-  await click('Review 3 groups')
-  for (let i = 0; i < 3; i++) await click('Check & next')
+  await click('Review changes')
+  await click('Next')
+  await click('Next')
+  await click('All changes')
 }
-it('checks each group before a separate approval and supports comparing and going back', async () => {
+it('keeps navigation and wipe independent from frame approval', async () => {
   const { save, close } = await open()
   expect(document.querySelectorAll('iframe')).toHaveLength(2)
-  await click('Review 3 groups')
-  expect(document.querySelectorAll('iframe')).toHaveLength(1)
-  await click('Compare screens')
+  await click('Review changes')
+  await click('Wipe')
+  expect(document.querySelector('input[type=range]')).toBeTruthy()
+  await click('Side by side')
   expect(document.querySelectorAll('iframe')).toHaveLength(2)
+  await click('Next')
   await click('Back')
-  await check()
+  await click('All changes')
+  await click('Continue')
+  expect(document.body.textContent).toContain('Change 3 of 3')
   expect(save).not.toHaveBeenCalled()
   await click('Approve frame')
   expect(save).toHaveBeenCalledWith('f', 'approved', 10, reviewRevision(frame.html))
@@ -181,8 +187,8 @@ it('discards progress for inherited edits even without a timestamp change, and w
   await check()
   expect(button('Approve frame')).toBeDefined()
   await act(async () => useStore.getState().patchFrameLocal('f', { html: navigation('Again').html }))
-  expect(button('Approve frame')).toBeUndefined()
-  expect(button('Review 3 groups')).toBeDefined()
+  expect(document.body.textContent).toContain('0 viewed')
+  expect(button('Review changes')).toBeDefined()
   act(() => useFrameSaves.setState({ pending: { f: 1 } }))
   expect(document.body.textContent).toContain('Waiting')
   expect(save).not.toHaveBeenCalled()
@@ -244,10 +250,60 @@ it('compares a still-approved design on demand and keeps a later review open aft
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Manual')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Sam')
   expect(document.querySelector('[role="dialog"] button[data-status], [role="dialog"] button [data-status]')).toBeNull()
-  await click('Exit review')
+  await click('Canvas')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Review Signed"]')!.click())
   expect(snapshot).toHaveBeenLastCalledWith('signed')
   expect(document.querySelectorAll('iframe')).toHaveLength(2)
   await check()
   expect(button('Approve frame')).toBeUndefined()
+})
+
+it('keeps a copy edit local to its own element without duplicating the design change', () => {
+  const html = '<div><p>HD streams</p><span>Subtitles</span></div>'
+  const groups = reviewGroups(design(html), design(html.replace('Subtitles', 'Subtitles available')))
+  expect(groups).toHaveLength(1)
+  expect(groups[0]?.values).toEqual(['Subtitles', 'Subtitles available'])
+  expect(new DOMParser().parseFromString(html, 'text/html').querySelector(groups[0]!.after[0]!)?.tagName).toBe('SPAN')
+})
+it('reports inline spacing separately and retains an unclassified visual change', () => {
+  const old = design('<section style="margin-top:16px;color:red">About</section>')
+  const next = design(old.html.replace('16px', '32px'))
+  expect(reviewGroups(old, next).map((g) => g.values)).toEqual([['16px', '32px']])
+  expect(reviewGroups(old, design(next.html.replace('red', 'blue')))).toHaveLength(2)
+})
+
+it('shows the element thread and replies without including other frames or changing approval', async () => {
+  const { save } = await open()
+  const html = '<p data-doop-id="example">Subtitles</p>'
+  vi.mocked(api.approvalSnapshot).mockResolvedValue({
+    updatedAt: 10,
+    snapshot: { ...design(html), approvedAt: 6, approvedBy: 'Sam' },
+  })
+  await act(async () =>
+    useStore.getState().patchFrameLocal('f', { html: html.replace('Subtitles', 'Subtitles available') }),
+  )
+  const root = {
+    id: 'thread',
+    frameId: 'f',
+    elementId: 'example',
+    canvasId: 'c',
+    text: 'Original request',
+    snippet: '',
+    from: 'Sam',
+    at: 20,
+  }
+  await act(async () =>
+    useStore
+      .getState()
+      .setComments([
+        { ...root, id: 'else', frameId: 'other', text: 'Unrelated request' },
+        { ...root, id: 'reply', parentId: 'thread', text: 'Updated it' },
+        root,
+      ]),
+  )
+  expect(document.body.textContent).toContain('Original request')
+  expect(document.body.textContent).toContain('Updated it')
+  expect(document.body.textContent).not.toContain('Unrelated request')
+  expect(button('Reply')).toBeDefined()
+  expect(save).not.toHaveBeenCalled()
 })

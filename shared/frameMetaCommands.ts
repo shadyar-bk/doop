@@ -84,6 +84,7 @@ export type FrameMetaCommand =
   /** an agent's sign-off for the person it works for: `by` is the agent's name */
   | {
       type: 'agent-approval'
+      ifUpdatedAt?: number
       frameId: string
       status: 'ready_for_dev' | 'draft'
       statuses?: FrameStatus[]
@@ -288,8 +289,10 @@ function approve(
   if (!target) throw new InvalidCommandError('unknown frame status')
   if (command.type === 'agent-approval' && command.streaming && isSignOff(target.category))
     return { ok: false, streaming: true }
-  if (frameStatusOf(before.approval, statuses).id === target.id && !isReopened(before.approval))
-    return { ok: true, frames: [before], wrote: false, ...nothing }
+  const same = frameStatusOf(before.approval, statuses).id === target.id && !isReopened(before.approval)
+  const renew = command.type === 'agent-approval' && command.ifUpdatedAt !== undefined
+  if (renew && (!same || !isSignOff(target.category))) return { ok: false, conflict: before }
+  if (same && !renew) return { ok: true, frames: [before], wrote: false, ...nothing }
   const approval = statusRecord(target, statuses, {
     user,
     agentName: via,
@@ -318,8 +321,8 @@ function agentApproval(
   command: Of<'agent-approval'>,
   now: () => number,
 ): FrameMetaOutcome {
-  const before = store.frame(command.frameId)
-  if (!before) return { ok: false, missing: true }
+  const before = current(store, command.frameId, command.ifUpdatedAt)
+  if ('ok' in before) return before
   return approve(store, before, command, command.user, command.by, command.by, now)
 }
 

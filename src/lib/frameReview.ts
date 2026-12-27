@@ -18,6 +18,7 @@ export interface ReviewGroup {
   from?: string
   to?: string
   frameTarget?: boolean
+  values?: [string, string]
 }
 
 interface Link {
@@ -72,12 +73,43 @@ function inspect(html: string) {
       if (other.length) el.setAttribute(attr.interactions, JSON.stringify(other))
     }
   }
+  // Capture positions before removing injected styles. Text belongs to its
+  // immediate parent, never every ancestor that contains it.
+  const fields = new Map<string, { selector: string; value: string; label: string }>()
+  for (const el of doc.body.querySelectorAll('*')) {
+    if (el.matches('style,script,template,noscript') || el.closest('svg defs')) continue
+    const text = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent?.trim())
+    const style = el.getAttribute('style')
+    if (!text.length && !style) continue
+    const selector = position(el)
+    const identity = el.getAttribute(attr.id) || el.id || selector
+    function field(name: string, value: string, label: string) {
+      fields.set(JSON.stringify([el.tagName, identity, name]), { selector, value, label })
+    }
+    text.forEach((node, index) => {
+      field('text' + index, node.textContent!.trim().replace(/\s+/g, ' '), 'Text changed')
+      node.textContent = '…'
+    })
+    if (style) {
+      const rest = style.replace(
+        /(^|;)\s*((?:margin|padding|gap|row-gap|column-gap)(?:-(?:top|right|bottom|left))?)\s*:\s*([^;]+)/gi,
+        (_, sep: string, prop: string, value: string) => {
+          field(prop, value.trim(), prop.replaceAll('-', ' ') + ' changed')
+          return sep + prop + ':…'
+        },
+      )
+      el.setAttribute('style', rest)
+    }
+  }
   for (const el of supplied) el.remove()
   const markup = doc.documentElement.outerHTML
   for (const el of doc.querySelectorAll('style,script,template')) el.remove()
-  const text = doc.body.textContent.trim().replace(/\s+/g, ' ')
+  const text = Array.from(fields.values())
+    .filter((f) => f.label === 'Text changed')
+    .map((f) => f.value)
+    .join(' ')
   const elements = doc.body.querySelectorAll('*').length
-  return { links, markup, text, elements, shared: JSON.stringify(shared) }
+  return { fields, links, markup, text, elements, shared: JSON.stringify(shared) }
 }
 
 function note(label: string, detail: string): ReviewGroup {
@@ -153,12 +185,20 @@ export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesig
     result.push(note('Frame size', `${previous.width} × ${previous.height} → ${current.width} × ${current.height}`))
   if (old.shared !== next.shared)
     result.push(note('Shared styles changed', 'Compare the styles supplied by components and design tokens.'))
-  if (old.text !== next.text) {
-    let start = 0
-    while (old.text[start] === next.text[start]) start++
-    const excerpt = (s: string) => s.slice(Math.max(0, start - 24), start + 72) || '—'
-    result.push(note('Text changed', `“${excerpt(old.text)}” → “${excerpt(next.text)}”`))
+  let foundText = false
+  for (const [key, after] of next.fields) {
+    const before = old.fields.get(key)
+    if (!before || before.value === after.value) continue
+    if (after.label === 'Text changed') foundText = true
+    result.push({
+      ...note(after.label, after.value),
+      before: [before.selector],
+      after: [after.selector],
+      values: [before.value, after.value],
+    })
   }
+  if (!foundText && old.text !== next.text)
+    result.push(note('Text changed', 'Text was added, removed or reordered. Compare the full frame.'))
   if (old.markup !== next.markup) {
     const delta = next.elements - old.elements
     const label = delta
