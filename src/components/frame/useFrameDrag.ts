@@ -9,6 +9,7 @@ import { drawingDropFrame, moveDrawing } from '../../lib/drawingMove'
 import type { ResizeHandle } from '../../lib/elementResize'
 import { requestFrame } from '../../lib/frameBridge'
 import { keepAnchorTurned, keepRatioAfterSnap, resizeFrameRect } from '../../lib/frameResize'
+import type { FrameUpdate } from '../../lib/history'
 import { gesture } from '../../lib/gesture'
 import { visibleGuides } from '../../lib/guides'
 import { t as translate } from '../../lib/i18n'
@@ -451,17 +452,19 @@ export function useFrameDrag({
           setImageDrag({ src: imageSrc, box: imageNow, style: imageStyle, until: html })
         } else setImageDrag(null)
       }
-      const updates: {
-        frameId: string
-        before: typeof orig & { html?: string }
-        after: typeof orig & { html?: string }
-      }[] = []
+      const updates: FrameUpdate[] = []
       /* a click leaves every frame where it was: nothing to save, and no
          update for the room to announce. A drag under the click threshold
          still changed the frame on every move, so what counts is the rect */
       for (const g of group) {
         const f = live.find((x) => x.id === g.id)
         if (!f) continue
+        // A delayed move must never restore the size from before a peer's resize.
+        if (mode === 'move') {
+          if (f.x !== g.orig.x || f.y !== g.orig.y)
+            updates.push({ frameId: f.id, before: g.orig, after: { x: f.x, y: f.y } })
+          continue
+        }
         const rect = { x: f.x, y: f.y, width: f.width, height: f.height }
         /* a cropped or squished image saves its markup with its box, one step */
         const html = useStore.getState().canvas?.frames.find((x) => x.id === f.id)?.html ?? f.html
