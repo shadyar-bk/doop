@@ -23,7 +23,7 @@ const panel = 'section[aria-label="Frame statuses"]'
 const filter = '[aria-label="Filter by status"]'
 const apply = panel + ' [aria-label^="Set status"]'
 const boxes = panel + ' input'
-const results = panel + ' li button'
+const results = panel + ' li button:first-of-type'
 
 describe.skipIf(!findBrowserPath())('Frame statuses across pages', { timeout: 30_000 }, () => {
   const browser = pagePerTest()

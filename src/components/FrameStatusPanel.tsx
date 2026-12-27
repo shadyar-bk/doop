@@ -1,8 +1,8 @@
-import { type ComponentProps, memo, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, memo, useContext, useMemo, useRef, useState } from 'react'
 import { FRAME_STATUS_CATEGORIES, frameStatusOf, isSignOff, type FrameStatus } from '../../shared/frameStatuses'
 import type { Frame } from '../../shared/types'
 import { useChecklist } from '../hooks/use-checklist'
-import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
+import { OpenReview, setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { useFrameSaves } from '../lib/frameSaves'
 import { filterFrameStatuses, reviewCount } from '../lib/frameStatusFilter'
 import { useT } from '../lib/i18n'
@@ -89,48 +89,65 @@ const FrameResult = memo(function FrameResult({
   onNavigate?: () => void
 }) {
   const t = useT()
+  const review = useContext(OpenReview)
+  const onPage = useStore((s) => !s.activePageId || (frame.pageId ?? s.canvas?.pages?.[0]?.id) === s.activePageId)
   const current = useStore((s) => s.selectedId === frame.id)
   const line = statusLine(t, frame)
   return (
-    <Pressable
-      className={cn(
-        'min-w-0 flex-1 rounded-control px-2 py-2 text-left text-label/4.5 text-ink hover:bg-sub',
-        current && 'bg-paper-deep',
-      )}
-      aria-current={current || undefined}
-      onClick={() => {
-        openFrame(frame.id)
-        onNavigate?.()
-      }}
-    >
-      <span className="flex min-w-0 items-center justify-between gap-2">
-        <span className="truncate font-medium" title={frame.name}>
-          {frame.name}
+    <>
+      <Pressable
+        className={cn(
+          'min-w-0 flex-1 rounded-control px-2 py-2 text-left text-label/4.5 text-ink hover:bg-sub',
+          current && 'bg-paper-deep',
+        )}
+        aria-current={current || undefined}
+        onClick={() => {
+          openFrame(frame.id)
+          onNavigate?.()
+        }}
+      >
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="truncate font-medium" title={frame.name}>
+            {frame.name}
+          </span>
+          <span className="flex max-w-[45%] shrink-0 items-center gap-1 text-caption text-ink-faint" title={page}>
+            <PageIcon className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{page}</span>
+          </span>
         </span>
-        <span className="flex max-w-[45%] shrink-0 items-center gap-1 text-caption text-ink-faint" title={page}>
-          <PageIcon className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{page}</span>
+        <span className="mt-1 flex min-w-0 items-center gap-2">
+          {frame.approval ? (
+            <OpenReview.Provider value={null}>
+              <FrameApprovalBadge frame={frame} />
+            </OpenReview.Provider>
+          ) : (
+            <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-soft">
+              <StatusDot status={status} />
+              <span className="truncate">{status.name}</span>
+            </span>
+          )}
         </span>
-      </span>
-      <span className="mt-1 flex min-w-0 items-center gap-2">
-        {frame.approval ? (
-          <FrameApprovalBadge frame={frame} />
-        ) : (
-          <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-soft">
-            <StatusDot status={status} />
-            <span className="truncate">{status.name}</span>
+        {frame.approval && (
+          <span className="mt-0.5 block truncate text-caption text-ink-faint" title={line}>
+            <span className="sr-only">{line}</span>
+            <span aria-hidden>
+              {frame.approval.approvedBy} · {timeAgo(frame.approval.approvedAt)}
+            </span>
           </span>
         )}
-      </span>
-      {frame.approval && (
-        <span className="mt-0.5 block truncate text-caption text-ink-faint" title={line}>
-          <span className="sr-only">{line}</span>
-          <span aria-hidden>
-            {frame.approval.approvedBy} · {timeAgo(frame.approval.approvedAt)}
-          </span>
-        </span>
+      </Pressable>
+      {review && onPage && (status.category === 'review' || isSignOff(status.category)) && (
+        <Button
+          size="sm"
+          variant="bare"
+          className="my-auto"
+          aria-label={'Compare ' + frame.name}
+          onClick={() => review(frame.id)}
+        >
+          Compare
+        </Button>
       )}
-    </Pressable>
+    </>
   )
 })
 

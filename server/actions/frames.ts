@@ -289,12 +289,13 @@ export const setFrameStatus = atomic(function setFrameStatus(
   user: { id: string; name: string },
   agent?: Actor,
   adopted?: { approval: Frame['approval']; updatedAt: number },
+  renew = false,
 ): Frame | undefined {
   const current = store.getFrame(frameId)
   if (!current) return undefined
   const statuses = frameStatusesFor(current.canvasId)
   const before = frameStatusOf(current.approval, statuses)
-  if (!adopted && before.id === status.id && !isReopened(current.approval)) return current
+  if (!adopted && !renew && before.id === status.id && !isReopened(current.approval)) return current
   const actor = agent ?? resolveActor({ name: user.name, kind: 'user' })
   const approval = adopted
     ? (adopted.approval ?? null)
@@ -355,6 +356,7 @@ export function agentSetFrameApproval(
   status: string,
   user: { id: string; name: string },
   agent: Actor,
+  ifUpdatedAt?: number,
 ): { ok: true; frame: Frame; status: FrameStatus } | { ok: false; error: string } {
   const current = store.getFrame(frameId)
   if (!current) return { ok: false, error: `no frame with id ${frameId}` }
@@ -367,7 +369,15 @@ export function agentSetFrameApproval(
     }
   if (isSignOff(target.category) && isFrameStreaming(frameId))
     return { ok: false, error: 'the design is still streaming — wait for it to finish before approving it' }
-  const frame = setFrameStatus(frameId, target, user, agent)
+  const renew = ifUpdatedAt !== undefined
+  if (
+    renew &&
+    (current.updatedAt !== ifUpdatedAt ||
+      !isApproved(current.approval) ||
+      frameStatusOf(current.approval, statuses).id !== target.id)
+  )
+    return { ok: false, error: 'Only an unchanged frame with the same approved status can be renewed.' }
+  const frame = setFrameStatus(frameId, target, user, agent, undefined, renew)
   return frame ? { ok: true, frame, status: target } : { ok: false, error: `no frame with id ${frameId}` }
 }
 

@@ -22,10 +22,16 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.set_frame_approval,
+        refresh_if_updated_at: z.iso
+          .datetime()
+          .optional()
+          .describe(
+            "Only when explicitly asked to renew an existing sign-off: pass the frame's updatedAt. Refuses changed frames and status transitions.",
+          ),
         agent_name: agentName,
       },
     },
-    async ({ frame_id, status, agent_name }) => {
+    async ({ frame_id, status, agent_name, refresh_if_updated_at }) => {
       if (!ownerId || !owner) return err('this connection is not signed in to a Doop account')
       const found = await frameFor(frame_id, 'edit')
       if (!found) return noFrame(frame_id)
@@ -40,6 +46,7 @@ export function registerFrameLifecycleTools(server: McpServer, ctx: ToolContext)
         type: 'agent-approval',
         frameId: frame_id,
         status,
+        ...(refresh_if_updated_at ? { ifUpdatedAt: Date.parse(refresh_if_updated_at) } : {}),
         user: { id: ownerId, name: owner },
         actor,
       })

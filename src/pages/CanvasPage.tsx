@@ -976,21 +976,23 @@ export function CanvasPage({
             )}
             {!isPhone && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
             {!isPhone && agentsOpen && (
-              <ActivityPanel
-                canvasId={canvasId}
-                onClose={() => setAgentsOpen(false)}
-                surface={panelSurface}
-                style={{ right: docked ? 0 : EDGE }}
-                resize={{
-                  label: t('canvas.resizeAgents'),
-                  edge: 'left',
-                  width: agentsWidth,
-                  min: AGENTS_MIN,
-                  max: panels.agentsMax,
-                  onResize: (agents) =>
-                    setPanelWidths((widths) => ({ agents, layers: layersOpen ? panels.layers : widths.layers })),
-                }}
-              />
+              <OpenReview.Provider value={openReview}>
+                <ActivityPanel
+                  canvasId={canvasId}
+                  onClose={() => setAgentsOpen(false)}
+                  surface={panelSurface}
+                  style={{ right: docked ? 0 : EDGE }}
+                  resize={{
+                    label: t('canvas.resizeAgents'),
+                    edge: 'left',
+                    width: agentsWidth,
+                    min: AGENTS_MIN,
+                    max: panels.agentsMax,
+                    onResize: (agents) =>
+                      setPanelWidths((widths) => ({ agents, layers: layersOpen ? panels.layers : widths.layers })),
+                  }}
+                />
+              </OpenReview.Provider>
             )}
             {!isPhone && (
               <SideRail
@@ -1077,7 +1079,9 @@ export function CanvasPage({
               className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
-              <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />
+              <OpenReview.Provider value={openReview}>
+                <ActivityPanel canvasId={canvasId} onClose={() => setAgentsOpen(false)} surface="inline" />
+              </OpenReview.Provider>
             </SheetContent>
           </Sheet>
         </>

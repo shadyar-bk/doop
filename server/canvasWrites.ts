@@ -195,6 +195,8 @@ export type SetApprovalCommand = ({ status: FrameStatus } | { ready: boolean }) 
  *  (actions.agentSetFrameApproval); `status` names it as findFrameStatus reads. */
 export type AgentApprovalCommand = {
   type: 'agent-approval'
+  /** Only a renewal of the same sign-off may supply this precondition. */
+  ifUpdatedAt?: number
   frameId: string
   status: string
   user: { id: string; name: string }
@@ -792,7 +794,7 @@ const local = {
       ? actions.setFrameStatus(command.frameId, command.status, command.user)
       : actions.setFrameApproval(command.frameId, command.ready, command.user),
   'agent-approval': (_canvasId, command) =>
-    actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor),
+    actions.agentSetFrameApproval(command.frameId, command.status, command.user, command.actor, command.ifUpdatedAt),
   'delete-frame': (_canvasId, command) => actions.deleteFrame(command.frameId, command.actor),
   'restore-version': (_canvasId, command) => restoreWithWorker(command),
   'stamp-element-id': (_canvasId, command) =>

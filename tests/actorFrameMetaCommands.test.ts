@@ -336,6 +336,16 @@ describe.skipIf(!!sqliteUnavailable)('a frame command run by the server and as a
       expect(run.server).toMatchObject({ ok: true })
       expectSameFrames(run.actor, [other])
       expect(frameOf(other).approval).toMatchObject({ approvedVia: agent.name, approvedBy: 'Ada' })
+      const renewal = {
+        type: 'agent-approval' as const,
+        frameId: other,
+        status: 'ready_for_dev' as const,
+        user: ada,
+        ifUpdatedAt: frameOf(other).updatedAt,
+      }
+      const renewed = await bothHosts({ ...renewal, by: agent.name, streaming: false }, { ...renewal, actor: agent })
+      expect(renewed.actor).toMatchObject({ ok: true, wrote: true })
+      expectSameFrames(renewed.actor, [other])
       const draft = await bothHosts(
         { type: 'agent-approval', frameId: other, status: 'draft', user: ada, by: agent.name, streaming: false },
         { type: 'agent-approval', frameId: other, status: 'draft', user: ada, actor: agent },
