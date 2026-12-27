@@ -433,3 +433,21 @@ it.each(["text <> 'reject me'", "(inbox->>'state') is distinct from 'answered'"]
     expect(await rows()).toHaveLength(2)
   },
 )
+
+it('shows saved changes across handoff and refuses replaying the same append', async () => {
+  const { handle, attempt, scope, url, comment_id } = await claimPin()
+  const patch = { old_str: 'Hello there', new_str: 'Hello there once' }
+  expect(await call(handle, 'edit', { ...attempt, ...patch })).toMatchObject({ saved: true })
+  await call(handle, 'close')
+  await server.settleWrites()
+  await server.dropIdle(canvas)
+  const next = randomUUID()
+  await call(next, 'register', scope)
+  const { generation } = await choose(url)
+  const retry = { generation, receipt: randomUUID(), comment_id }
+  expect(await call(next, 'claim', retry)).toMatchObject({ applied_revision: expect.any(Number) })
+  expect((await call(next, 'edit', { ...retry, ...patch })).error).toBeTruthy()
+  expect(await call(next, 'edit', { ...retry, old_str: patch.new_str, new_str: 'Changed deliberately' })).toMatchObject(
+    { saved: true },
+  )
+})

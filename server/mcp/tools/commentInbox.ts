@@ -70,6 +70,7 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
             comment_id: c.id,
             generation: c.inbox!.generation,
             state: c.inbox!.state,
+            applied_revision: c.routing?.applied,
             frame_id: c.frameId,
             element_id: c.elementId,
           })),
@@ -92,7 +93,7 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
       if (loadedComment(c.id) !== c || c.resolvedAt || c.inbox?.generation !== generation)
         return err('Assignment changed.')
       if (action === 'answer' && c.inbox.state === 'answered' && c.inbox.receipt === receipt)
-        return c.inbox.replyId && loadedComment(c.inbox.replyId)?.text === args.reply
+        return c.inbox.replyId && loadedComment(c.inbox.replyId)?.text === args.reply?.trim()
           ? text({ answered: true, reply_id: c.inbox.replyId })
           : err('This claim already has a different answer. Read the thread before following up.')
       if (action === 'claim') {
@@ -106,6 +107,7 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
           y: c.y,
           parent_id: c.parentId,
           revision: c.inbox.revision,
+          applied_revision: c.routing?.applied,
         })
       }
       if (c.inbox.state !== 'claimed' || c.inbox.receipt !== receipt) return err('No active claim.')
@@ -116,7 +118,7 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
           type: 'edit-frame-html',
           frameId: c.frameId,
           ifUpdatedAt: c.inbox.revision,
-          inbox: { commentId: c.id, generation, id, receipt },
+          inbox: { commentId: c.id, generation, id, receipt, incarnation: r.incarnation },
           find: args.old_str,
           replace: args.new_str,
           inline: 'mcp',
@@ -127,7 +129,12 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
           : err('Edit refused. Recheck the frame before proceeding.')
       }
       if (!args.reply || args.reply.includes('@')) return err('Answer without mentions.')
-      const reply = await answerComment({ commentId: c.id, generation, id, receipt }, args.reply, r.label, owner)
+      const reply = await answerComment(
+        { commentId: c.id, generation, id, receipt, incarnation: r.incarnation },
+        args.reply,
+        r.label,
+        owner,
+      )
       if (!reply) return err('Comment no longer available.')
       return text({ answered: true, reply_id: reply.id })
     },
