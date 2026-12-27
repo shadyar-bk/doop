@@ -65,13 +65,14 @@ export function FrameReview({ id, queue, readOnly, onSelect, onClose }: Props) {
   const pending = useFrameSaves((s) => !!s.pending[id])
   const canApprove = useStore(canApproveOpenCanvas)
   const { html } = useComposedFrame(frame?.html ?? '')
-  const revision = useMemo(() => reviewRevision(html), [html])
+  const { width = 0, height = 0 } = frame ?? {}
+  const revision = useMemo(() => reviewRevision(html, width, height), [html, width, height])
   // An element stamp advances the write version, but does not invalidate reading progress.
   // Approval always uses the original, unmodified revision above.
   const reading = useMemo(() => {
     const clean = html.replace(/ data-doop-id="[a-z0-9]{6}"/g, '')
-    return clean === html ? revision : reviewRevision(clean)
-  }, [html, revision])
+    return clean === html ? revision : reviewRevision(clean, width, height)
+  }, [html, revision, width, height])
   const key = JSON.stringify([id, frame?.width, frame?.height, frame?.approval?.approvedAt, reading])
   const [visits, setVisits] = useState<Record<string, Progress>>({})
   const visit: Visit = {

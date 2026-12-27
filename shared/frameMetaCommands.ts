@@ -311,7 +311,8 @@ function setApproval(store: FrameMetaCommandStore, command: Of<'set-approval'>, 
   if (command.reviewRevision !== undefined) {
     const { tokens, themes } = store.supplies()
     const html = composeFrameHtml(store.frameHtml(before.id) ?? '', { components: store.components(), tokens, themes })
-    if (reviewRevision(html) !== command.reviewRevision) return { ok: false, conflict: before }
+    if (reviewRevision(html, before.width, before.height) !== command.reviewRevision)
+      return { ok: false, conflict: before }
   }
   return approve(store, before, command, command.user, command.by, undefined, now)
 }

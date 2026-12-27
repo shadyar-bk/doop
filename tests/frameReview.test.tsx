@@ -179,7 +179,7 @@ it('keeps navigation and wipe independent from frame approval', async () => {
   expect(document.body.textContent).toContain('Change 3 of 3')
   expect(save).not.toHaveBeenCalled()
   await click('Approve frame')
-  expect(save).toHaveBeenCalledWith('f', 'approved', 10, reviewRevision(frame.html))
+  expect(save).toHaveBeenCalledWith('f', 'approved', 10, reviewRevision(frame.html, frame.width, frame.height))
   expect(close).toHaveBeenCalledOnce()
 })
 it('discards progress for inherited edits even without a timestamp change, and waits for saves', async () => {
