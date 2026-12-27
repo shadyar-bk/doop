@@ -140,27 +140,22 @@ function note(label: string, detail: string): ReviewGroup {
 }
 
 export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesign): ReviewGroup[] {
-  if (!previous)
-    return [note('Review the saved frame', 'No exact approval copy is available. Check the entire saved version.')]
+  if (!previous) return []
   if (previous.html === current.html && previous.width === current.width && previous.height === current.height)
-    return [note('Same saved design', 'The saved document and frame size match the last approval.')]
+    return []
   const parser = new DOMParser()
   const a = parser.parseFromString(previous.html, 'text/html')
   const b = parser.parseFromString(current.html, 'text/html')
-  const pairs = new Map<Element, string>()
-  pairFields(a.body, b.body, pairs)
   // A new annotation is not a visual edit. Keep removed anchors reviewable.
+  const usesAnchorStyles = Array.from(b.querySelectorAll('style')).some((style) => style.textContent.includes(attr.id))
   const oldIds = new Set(Array.from(a.querySelectorAll('[' + attr.id + ']'), (el) => el.getAttribute(attr.id)))
   for (const el of b.querySelectorAll('[' + attr.id + ']')) {
     const id = el.getAttribute(attr.id)!
-    if (/^[a-z0-9]{6}$/.test(id) && !oldIds.has(id)) el.removeAttribute(attr.id)
+    if (!usesAnchorStyles && /^[a-z0-9]{6}$/.test(id) && !oldIds.has(id)) el.removeAttribute(attr.id)
   }
-  if (
-    a.documentElement.isEqualNode(b.documentElement) &&
-    previous.width === current.width &&
-    previous.height === current.height
-  )
-    return [note('Same saved design', 'The design matches the last approval.')]
+  if (a.isEqualNode(b) && previous.width === current.width && previous.height === current.height) return []
+  const pairs = new Map<Element, string>()
+  pairFields(a.body, b.body, pairs)
   const old = inspect(a)
   const next = inspect(b, pairs)
   // A unique, unchanged destination with a renamed label is a copy edit.
@@ -270,7 +265,11 @@ export function reviewGroups(previous: ReviewDesign | null, current: ReviewDesig
 
     const shared = result.find((g) => g.locate)
     if (shared) shared.detail += ' ' + label + '. Compare both versions.'
-    else result.push({ ...note(label, 'Compare the highlighted areas in both versions.'), locate: 'visual' })
+    else
+      result.push({
+        ...note(label, 'Compare the saved versions for changes to content, layout or styling.'),
+        locate: 'visual',
+      })
   }
   if (!result.length)
     result.push({
@@ -359,7 +358,7 @@ export function renderedChanges(before: Document, after: Document, knownText: st
         return part
     }
   }
-  const visible = visibleTarget
+  const visible = (el: Element) => !!visibleBounds(el)
   function compare(a: Element, b: Element) {
     if (a.matches('style,script,template,noscript,defs')) return
     const left = before.defaultView!.getComputedStyle(a)
@@ -411,8 +410,27 @@ export function renderedChanges(before: Document, after: Document, knownText: st
   return hits.length ? hits : markers
 }
 
-export function visibleTarget(el: Element) {
-  if (!el.checkVisibility) return true
+export function visibleBounds(el: Element) {
+  const win = el.ownerDocument.defaultView
+  if (!win || el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) === false) return undefined
   const r = el.getBoundingClientRect()
-  return r.width > 0 && r.height > 0 && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+  let left = Math.max(0, r.left),
+    right = Math.min(win.innerWidth, r.right)
+  let top = Math.max(0, r.top),
+    bottom = Math.min(win.innerHeight, r.bottom)
+  // checkVisibility includes opacity and visibility, but not the frame or overflow clips.
+  for (let parent = el.parentElement; parent && right > left && bottom > top; parent = parent.parentElement) {
+    const style = win.getComputedStyle(parent)
+    if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+    const box = parent.getBoundingClientRect()
+    if (style.overflowX !== 'visible') {
+      left = Math.max(left, box.left)
+      right = Math.min(right, box.right)
+    }
+    if (style.overflowY !== 'visible') {
+      top = Math.max(top, box.top)
+      bottom = Math.min(bottom, box.bottom)
+    }
+  }
+  return right > left && bottom > top ? { left, top, right, bottom } : undefined
 }

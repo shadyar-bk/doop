@@ -67,7 +67,7 @@ it('separates missing and new controls, hrefs, multiple triggers and shared visu
   expect(groups.map((g) => g.label)).toEqual(
     expect.arrayContaining(['Shared styles changed', 'Frame size', 'Text changed']),
   )
-  expect(reviewGroups(null, next)[0]!.detail).toContain('No exact approval')
+  expect(reviewGroups(null, next)).toEqual([])
 })
 
 it('ignores shifted links after insertion but catches swapped destinations', () => {
@@ -329,7 +329,7 @@ it('aligns unchanged anonymous siblings and treats a renamed link as copy', () =
   expect(reviewGroups(design('<a href="/a">See</a>'), design('<a href="/a">More</a>')).map((g) => g.label)).toEqual([
     'Text changed',
   ])
-  expect(reviewGroups(old, design('<p data-doop-id="ab1234">A</p><p>B</p>'))[0]?.label).toBe('Same saved design')
+  expect(reviewGroups(old, design('<p data-doop-id="ab1234">A</p><p>B</p>'))).toEqual([])
 })
 
 it('keeps the reviewed change across frame visits and annotation stamps, including a failed approval', async () => {
@@ -389,4 +389,67 @@ it('restores failed drafts only at the original occurrence', async () => {
   await move('Previous')
   expect(document.querySelector('textarea')?.value).toBe('Unsaved note')
   expect(document.body.textContent).toContain('Couldn’t send')
+})
+
+it('keeps approval explicit and comments available with an identical or unavailable copy', async () => {
+  const { save, close } = await open()
+  for (const snapshot of [null, { ...frame, approvedBy: 'Sam', approvedAt: 6 }]) {
+    const updatedAt = snapshot ? 12 : 11
+    vi.mocked(api.approvalSnapshot).mockResolvedValueOnce({ updatedAt, snapshot })
+    await act(async () => useStore.getState().patchFrameLocal('f', { updatedAt }))
+    expect(button('Comment on frame')).toBeDefined()
+    expect(button('Back to canvas')).toBeDefined()
+    expect(button('Approve frame')).toBeDefined()
+    expect(button('Review changes')).toBeUndefined()
+    expect(button('Focus')).toBeUndefined()
+    expect(document.body.textContent).toContain(snapshot ? 'still awaiting review' : 'No exact approval')
+    expect(document.body.textContent).not.toContain('Change 1 of 1')
+  }
+  expect(save).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+})
+
+it('keeps style-sensitive annotations, document mode and equal-length replacements reviewable', () => {
+  const base = design('<p>Play</p>')
+  expect(reviewGroups(base, base)).toEqual([])
+  expect(reviewGroups(base, design('<p>Stop</p>'))[0]?.values).toEqual(['Play', 'Stop'])
+  expect(reviewGroups(base, design('<!doctype html>' + base.html))).toHaveLength(1)
+  const css = '<style>[data-doop-id]{color:red}</style>'
+  expect(reviewGroups(design(css + base.html), design(css + '<p data-doop-id="abc123">Play</p>'))).toHaveLength(1)
+})
+
+it('gates review actions across permissions and save, stream and load transitions', async () => {
+  await open()
+  let cases = 0
+  for (const role of ['view', 'comment', 'edit'] as const)
+    for (const approver of [true, false])
+      for (const signed of [true, false])
+        for (const pending of [true, false])
+          for (const streaming of [true, false])
+            for (const unloaded of [true, false]) {
+              await act(async () => {
+                useStore.setState({
+                  canvas: {
+                    ...useStore.getState().canvas!,
+                    role,
+                    approver,
+                    frames: [{ ...frame, approval: { ...frame.approval!, category: signed ? 'approved' : 'review' } }],
+                  },
+                  pendingFrames: unloaded ? { f: true } : {},
+                })
+                useStore.getState().setStream('f', streaming ? { name: 'Agent', color: '#444' } : null)
+                useFrameSaves.setState({ pending: pending ? { f: 1 } : {} })
+              })
+              const ready = !pending && !streaming && !unloaded
+              expect(!!button('Approve frame')).toBe(ready && role === 'edit' && approver && !signed)
+              const action = ['Review changes', 'Continue', 'Revisit changes'].find((name) => button(name))
+              expect(!!action).toBe(ready)
+              if (ready) {
+                await click(action!)
+                expect(!!(button('Comment') || button('Comment on frame'))).toBe(role !== 'view')
+                await click('All changes')
+              }
+              cases++
+            }
+  expect(cases).toBe(96)
 })

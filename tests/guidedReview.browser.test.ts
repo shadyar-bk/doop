@@ -154,6 +154,9 @@ describe.skipIf(!findBrowserPath())('Guided canvas review', { timeout: 30000 }, 
     if (kind === 'anchor') expect(await page.$eval('[role=dialog]', (el) => el.textContent)).toContain('comment anchor')
     if (kind === 'progress') {
       const slider = await page.$('[aria-label="Reveal previous version"]')
+      await slider!.focus()
+      await page.keyboard.press('ArrowRight')
+      expect(await slider!.evaluate((e) => (e as HTMLInputElement).value)).toBe('51')
       const area = await slider!.boundingBox()
       const { x, y, width: w, height: h } = area!
       const top = () => page.$eval('iframe[title="Current version"]', (e) => e.getBoundingClientRect().top)
@@ -180,7 +183,176 @@ describe.skipIf(!findBrowserPath())('Guided canvas review', { timeout: 30000 }, 
     await click('Fit frame')
     await page.waitForFunction(() => !document.querySelector('[role=dialog]')?.textContent?.includes('135%'))
     await click('Focus')
+    if (kind === 'progress') {
+      await page.setViewport({ width: width === 402 ? 1440 : 402, height: 760 })
+      await page.waitForFunction(() => {
+        const left = document.querySelector('iframe[title="Last approval"]')!.parentElement!.getBoundingClientRect()
+        const right = document.querySelector('iframe[title="Current version"]')!.parentElement!.getBoundingClientRect()
+        return (
+          document.querySelectorAll('[data-review-focus]').length === 2 &&
+          (innerWidth < 640 ? right.top > left.bottom : right.left > left.right) &&
+          Array.from(document.querySelectorAll('[data-review-focus]')).every((el) => {
+            const b = el.getBoundingClientRect(),
+              p = el.parentElement!.getBoundingClientRect()
+            return b.top > p.top && b.bottom < p.bottom
+          })
+        )
+      })
+    }
+    expect(await page.$$eval('[role=dialog][data-state=open]', (ds) => ds.length)).toBe(1)
     await click('Back to canvas')
-    await page.waitForSelector('[role=dialog]', { hidden: true })
+    await page.waitForSelector('iframe[title="Current version"]', { hidden: true })
+  })
+  it.each(
+    [402, 1440].flatMap((width) =>
+      [
+        'same',
+        'missing',
+        'stamp',
+        'hiddenLink',
+        'outside',
+        'clipped',
+        'metadata',
+        'size',
+        'equalBytes',
+        'stale',
+        'partial',
+        'lateImage',
+        'lateFont',
+      ].map((kind) => ({ width, kind })),
+    ),
+  )('classifies $kind at $width px', async ({ width, kind }) => {
+    const page = await browser.open()
+    await page.setViewport({ width, height: 900 })
+    const link = kind === 'hiddenLink'
+    const late = kind.startsWith('late')
+    const css =
+      kind === 'partial'
+        ? 'display:block;height:1800px'
+        : kind === 'outside'
+          ? 'position:absolute;top:4900px'
+          : kind === 'clipped'
+            ? 'position:absolute;top:200px'
+            : link
+              ? 'display:none'
+              : ''
+    const html = late
+      ? '<style>b{display:block;height:24px;background:red}</style><div style="height:2900px"></div><div style="overflow:hidden;height:80px"><img style="display:block;width:100px;height:100px"><b>Play</b></div>'
+      : '<div style="height:2900px"></div><div style="position:relative;height:70px;overflow:hidden"><a style="' +
+        css +
+        '" href="/old">Play</a></div>'
+    const next = late
+      ? html.replace('background:red', 'background:tan')
+      : kind === 'metadata'
+        ? html.replace('<a ', '<a data-note="updated" ')
+        : kind === 'stamp'
+          ? html.replace('<a ', '<a data-doop-id="abc123" ')
+          : ['same', 'size', 'missing', 'stale'].includes(kind)
+            ? html
+            : link
+              ? html.replace('/old', '/new')
+              : html.replace('Play', 'Stop')
+    const frame = {
+      ...canvasFrame({ id: 'landing', name: 'Landing', x: 0, y: 0, width: 402, height: 4569 }),
+      html: next,
+      approval: reopenedRecord(
+        statusRecord(DEFAULT_FRAME_STATUSES[2]!, DEFAULT_FRAME_STATUSES, {
+          user: { id: 'u', name: 'Sam' },
+          at: 4,
+          frameUpdatedAt: 3,
+        })!,
+      ),
+    }
+    await page.evaluateOnNewDocument(
+      ({ html, kind }) => {
+        const fetch = window.fetch.bind(window)
+        let reads = 0
+        window.fetch = async (input, init) => {
+          if (String(input).endsWith('/landing/approval')) {
+            if (init?.method === 'PUT') document.body.dataset.approved = 'yes'
+            return Response.json({
+              updatedAt: kind === 'stale' && reads++ === 0 ? 9 : 0,
+              snapshot:
+                kind === 'missing'
+                  ? null
+                  : { html, width: 402, height: kind === 'size' ? 4500 : 4569, approvedAt: 4, approvedBy: 'Sam' },
+            })
+          }
+          return fetch(input, init)
+        }
+      },
+      { html, kind },
+    )
+    await openCanvasPage(page, [frame])
+    await page.waitForSelector('[aria-label="Review Landing"]')
+    await page.$eval('[aria-label="Review Landing"]', (e) => (e as HTMLElement).click())
+    if (kind === 'stale') {
+      await page.waitForFunction(() => document.querySelector('[role=dialog]')?.textContent?.includes('Try again'))
+      await page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'))
+          .find((b) => b.textContent === 'Try again')!
+          .click(),
+      )
+    }
+    await page.waitForSelector('[role=dialog] section')
+    await page.evaluate(async () => {
+      await Promise.all(document.getAnimations().map((a) => a.finished))
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    })
+    if (late) {
+      await page.waitForFunction(() =>
+        document.querySelector('[role=dialog]')?.textContent?.includes('No visible target'),
+      )
+      await page.evaluate(async (kind) => {
+        for (const f of document.querySelectorAll<HTMLIFrameElement>('[role=dialog] iframe')) {
+          const doc = f.contentDocument!
+          const img = doc.querySelector('img')!
+          img.style.height = 'auto'
+          if (kind === 'lateImage')
+            img.src =
+              'data:image/svg+xml,' +
+              encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="10"/>')
+          else doc.fonts.dispatchEvent(new Event('loadingdone'))
+        }
+      }, kind)
+      await page.waitForFunction(() => document.querySelectorAll('[data-review-focus]').length === 2, { timeout: 3000 })
+    }
+    if (kind === 'partial' || late) {
+      const boxes = await page.$$eval('[data-review-focus]', (els) =>
+        els.map((e) => {
+          const b = e.getBoundingClientRect(),
+            pane = e.parentElement!.getBoundingClientRect()
+          return b.height < 110 && b.top >= pane.top && b.bottom <= pane.bottom
+        }),
+      )
+      expect(boxes).toEqual([true, true])
+      return
+    }
+
+    const result = await page.$eval('[role=dialog]', (d) => ({
+      text: d.textContent,
+      focus: d.querySelectorAll('[data-review-focus]').length,
+      frames: d.querySelectorAll('iframe').length,
+      approved: document.body.dataset.approved,
+    }))
+    expect(result.approved).toBeUndefined()
+    expect(result.frames).toBe(kind === 'missing' ? 1 : 2)
+    if (['same', 'stamp', 'stale', 'missing'].includes(kind)) {
+      expect(result.text).not.toContain('Change 1 of 1')
+      expect(result.text).toContain(kind === 'missing' ? 'No exact approval' : 'No design changes')
+      expect(result.focus).toBe(0)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[role=dialog]', { hidden: true, timeout: 2000 })
+    } else if (kind === 'size') expect(result.text).toContain('Frame size')
+    else if (kind === 'equalBytes') {
+      expect(next.length).toBe(html.length)
+      expect(result.text).toContain('Play')
+      expect(result.text).toContain('Stop')
+      expect(result.focus).toBe(2)
+    } else {
+      expect(result.focus).toBe(0)
+      expect(result.text).toContain('No visible target')
+      if (link) expect(result.text).toContain('/new')
+    }
   })
 })

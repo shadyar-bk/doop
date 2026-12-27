@@ -204,6 +204,29 @@ describe('against the store', () => {
     expect(picked()).toBeNull()
   })
 
+  it('selects a full page without writing any frame dimensions or statuses', () => {
+    const frames = Array.from({ length: 78 }, (_, i) =>
+      frameWith('review' + i, i, BODY, {
+        width: 402,
+        height: 4569,
+        approval: {
+          status: 'ready_for_dev',
+          approvedAt: 1,
+          approvedBy: 'Sam',
+          approvedByUserId: 'u',
+          approvedFrameUpdatedAt: 0,
+        },
+      }),
+    )
+    const before = structuredClone(frames)
+    useStore.getState().setCanvas({ ...useStore.getState().canvas!, frames })
+    updateFrame.mockClear()
+    expect(selectAll()).toBe(true)
+    expect(selected()).toHaveLength(78)
+    expect(useStore.getState().canvas?.frames).toEqual(before)
+    expect(updateFrame).not.toHaveBeenCalled()
+  })
+
   it('⌘A selects the unlocked frames of the page, or the siblings of the pick', () => {
     expect(selectAll()).toBe(true)
     expect(selected()).toEqual(['f1', 'f2', 's1'])
