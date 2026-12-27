@@ -1276,8 +1276,8 @@ export function saveCommentNow(c: ElementComment): Promise<void> {
   )
 }
 
-async function writeComment(c: ElementComment): Promise<void> {
-  const row = {
+function commentRow(c: ElementComment) {
+  return {
     id: c.id,
     canvasId: c.canvasId,
     frameId: c.frameId ?? null,
@@ -1307,6 +1307,38 @@ async function writeComment(c: ElementComment): Promise<void> {
     resolvedAt: c.resolvedAt ?? null,
     parentId: c.parentId ?? null,
   }
+}
+
+// The reply ID is fresh and private until commit. Serialize with earlier
+// claim writes and publish neither half if the generation has changed.
+export function saveInboxAnswer(request: ElementComment, reply: ElementComment, stands: () => boolean) {
+  const a = request.inbox!
+  const c = t.comments
+  return awaited(
+    inRowOrder(c, request.id, request.canvasId, () =>
+      db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(c)
+          .set({ inbox: a })
+          .where(
+            and(
+              eq(c.id, request.id),
+              eq(c.canvasId, request.canvasId),
+              isNull(c.resolvedAt),
+              sql`${c.inbox}->>'state' = 'claimed' and ${c.inbox}->>'generation' = ${a.generation} and ${c.inbox}->>'receipt' = ${a.receipt}`,
+            ),
+          )
+          .returning({ id: c.id })
+        if (!updated) throw new Error('Claim changed before answering.')
+        await tx.insert(c).values(commentRow(reply))
+        if (!stands()) throw new Error('Claim changed while answering.')
+      }),
+    ),
+  )
+}
+
+async function writeComment(c: ElementComment): Promise<void> {
+  const row = commentRow(c)
   await db
     .insert(t.comments)
     .values(row)

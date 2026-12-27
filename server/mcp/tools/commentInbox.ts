@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { accept, validScope, inboxId, pending, register, renew } from '../../commentInbox.ts'
 import { loadComments, loadedComment } from '../../actions/commentLog.ts'
-import { replyToComment } from '../../actions/comments.ts'
+import { answerComment } from '../../actions/comments.ts'
 import { runCanvasWrite } from '../../canvasWrites.ts'
 import { store } from '../../store.ts'
 import { text, err } from '../responses.ts'
@@ -92,7 +92,9 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
       if (loadedComment(c.id) !== c || c.resolvedAt || c.inbox?.generation !== generation)
         return err('Assignment changed.')
       if (action === 'answer' && c.inbox.state === 'answered' && c.inbox.receipt === receipt)
-        return text({ answered: true, reply_id: c.inbox.replyId })
+        return c.inbox.replyId && loadedComment(c.inbox.replyId)?.text === args.reply
+          ? text({ answered: true, reply_id: c.inbox.replyId })
+          : err('This claim already has a different answer. Read the thread before following up.')
       if (action === 'claim') {
         if (!accept(c, r, generation, receipt)) return err('Already claimed or stale target.')
         return text({
@@ -125,12 +127,7 @@ export function registerInbox(server: McpServer, ctx: ToolContext) {
           : err('Edit refused. Recheck the frame before proceeding.')
       }
       if (!args.reply || args.reply.includes('@')) return err('Answer without mentions.')
-      const reply = await replyToComment(c.id, args.reply, r.label, owner, 'agent', undefined, {
-        commentId: c.id,
-        generation,
-        id,
-        receipt,
-      })
+      const reply = await answerComment({ commentId: c.id, generation, id, receipt }, args.reply, r.label, owner)
       if (!reply) return err('Comment no longer available.')
       return text({ answered: true, reply_id: reply.id })
     },

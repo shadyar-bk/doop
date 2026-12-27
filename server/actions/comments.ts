@@ -1,5 +1,6 @@
+import { saveInboxAnswer } from '../db/persist.ts'
 import { inboxMention } from '../../shared/commentInbox.ts'
-import { claimed, changeInbox, type Lease } from '../commentInbox.ts'
+import { claimed, type Lease } from '../commentInbox.ts'
 import { findMentions, type Mentionable, type ResolvedMentions } from '../../shared/personMentions.ts'
 import { nanoid } from 'nanoid'
 import { atomic, recordUndo } from '../journal.ts'
@@ -169,31 +170,31 @@ export async function replyToComment(
   fromUserId?: string,
   kind: ActorKind = 'user',
   mentions?: ResolvedMentions,
-  lease?: Lease,
 ): Promise<ElementComment | undefined> {
   await locateComment(commentId)
-  return replyLoaded(commentId, text, from, fromUserId, kind, mentions, lease)
-}
-const replyLoaded = atomic(function replyLoaded(
-  commentId: string,
-  text: string,
-  from: string,
-  fromUserId: string | undefined,
-  kind: ActorKind,
-  mentions?: ResolvedMentions,
-  lease?: Lease,
-) {
-  const assignment = lease && claimed(lease)
-  if (lease && assignment?.id !== commentId) return
-  /* checked and posted with nothing in between: a resolve cannot close the thread meanwhile */
   const open = openLoadedThread(commentId)
-  if (!open) return undefined
-  const anchor = replyAnchor(open)
-  if (!anchor) return undefined
-  const reply = postComment(open.root.canvasId, anchor, text, from, fromUserId, kind, open.root.id, mentions)
-  if (reply && assignment?.inbox) changeInbox(assignment, { ...assignment.inbox, state: 'answered', replyId: reply.id })
+  const anchor = open && replyAnchor(open)
+  if (open && anchor)
+    return postComment(open.root.canvasId, anchor, text, from, fromUserId, kind, open.root.id, mentions)
+}
+
+export async function answerComment(lease: Lease, text: string, from: string, owner: string) {
+  const request = claimed(lease)
+  const open = openLoadedThread(lease.commentId)
+  const anchor = open && replyAnchor(open)
+  if (!request?.inbox || !open || !anchor) return
+  const reply = prepareComment(request.canvasId, anchor, text, from, owner, 'agent', open.root.id)
+  if (!reply) return
+  const inbox = { ...request.inbox, state: 'answered' as const, replyId: reply.id }
+  await saveInboxAnswer({ ...request, inbox }, reply, () => claimed(lease) === request)
+  // A later move or cancellation may already be queued behind this commit.
+  if (loadedComment(request.id) === request && request.inbox?.generation === lease.generation) {
+    edit(request).inbox = inbox
+    broadcast(request.canvasId, { type: 'comment', comment: request })
+  }
+  publishComment(reply, anchor)
   return reply
-})
+}
 
 function replyAnchor({ root, frame }: { root: ElementComment; frame?: Frame }): CommentAnchor | undefined {
   if (frame) {
@@ -241,6 +242,23 @@ function postComment(
   /** the people the text @mentions, read by the caller (server/canvasPeople.ts) */
   mentions?: ResolvedMentions,
 ): ElementComment | undefined {
+  const comment = prepareComment(canvasId, anchor, text, from, fromUserId, kind, parentId, mentions)
+  if (!comment) return
+  stored.saveComment(comment)
+  return publishComment(comment, anchor, mentions)
+}
+
+function prepareComment(
+  canvasId: string,
+  anchor: CommentAnchor,
+  text: string,
+  from: string,
+  fromUserId?: string,
+  kind: ActorKind = 'user',
+  parentId?: string,
+  /** the people the text @mentions, read by the caller (server/canvasPeople.ts) */
+  mentions?: ResolvedMentions,
+): ElementComment | undefined {
   const clean = text.trim()
   if (!clean) return undefined
   /* @Doop, @brand, @a11y… — whichever resident agent is mentioned picks it
@@ -250,7 +268,6 @@ function postComment(
   /* strictly increasing per canvas: thread order is reconstructed from `at`
      after a restart, so two messages must never share a timestamp */
   const at = Math.max(Date.now(), (list[0]?.at ?? 0) + 1)
-  const frame = 'frame' in anchor ? anchor.frame : undefined
   const tag = kind === 'user' && inboxMention(clean)
   const lost = 'frame' in anchor && anchor.lost
   const comment: ElementComment = {
@@ -273,8 +290,12 @@ function postComment(
     ...(mentioned ? { forAgent: true, targetAgent: mentioned.name } : {}),
     ...(parentId ? { parentId } : {}),
   }
+  return comment
+}
+function publishComment(comment: ElementComment, anchor: CommentAnchor, mentions?: ResolvedMentions) {
+  const { canvasId, text: clean, from, authorKind: kind = 'user', parentId } = comment
+  const frame = 'frame' in anchor ? anchor.frame : undefined
   prependComment(canvasId, comment)
-  stored.saveComment(comment)
   broadcast(canvasId, { type: 'comment', comment })
   const excerpt = clean.length > 80 ? clean.slice(0, 77) + '…' : clean
   const where = frame ? `in “${frame.name}”` : 'on the canvas'
