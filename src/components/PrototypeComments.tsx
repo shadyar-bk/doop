@@ -1,4 +1,4 @@
-import { inboxMention } from '../../shared/commentInbox'
+import { destination } from '../../shared/commentInbox'
 import { createPortal } from 'react-dom'
 import {
   useContext,
@@ -179,7 +179,7 @@ export function PrototypeComments({
       })
       .then((c) => {
         posthog.capture('element_comment_created', { via: 'prototype' })
-        if (inboxMention(text.trim()) && !c.forAgent) setOpenThread(c.id)
+        if (destination(c) && !c.forAgent) setOpenThread(c.id)
       })
       .catch((err) => {
         if (isResidentLimit(err)) useStore.getState().setLimitWall(true)

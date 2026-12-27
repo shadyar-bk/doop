@@ -77,7 +77,31 @@ describe.skipIf(!findBrowserPath())('Guided canvas review', { timeout: 30000 }, 
           })
         if (path.endsWith('/landing/comments')) {
           document.body.dataset.post = String(init?.body)
-          return Response.json({})
+          return Response.json({
+            ...JSON.parse(String(init?.body)),
+            canvasId: 'c',
+            frameId: 'landing',
+            id: 'pin',
+            from: 'Tester',
+            fromUserId: 'u',
+            authorKind: 'user',
+            at: 1,
+          })
+        }
+        if (path.endsWith('/pin/inbox')) {
+          const recipient = { kind: 'Codex', label: 'Design', id: 'selected' }
+          if (!JSON.parse(String(init?.body)).recipient) return Response.json({ choices: [recipient], version: '1' })
+          return Response.json({
+            ...JSON.parse(document.body.dataset.post!),
+            canvasId: 'c',
+            frameId: 'landing',
+            id: 'pin',
+            from: 'Tester',
+            fromUserId: 'u',
+            authorKind: 'user',
+            at: 1,
+            inbox: { recipient, state: 'assigned', generation: '1' },
+          })
         }
         return original(input, init)
       }
@@ -135,16 +159,19 @@ describe.skipIf(!findBrowserPath())('Guided canvas review', { timeout: 30000 }, 
     )
     if (kind === 'text') {
       await click('Comment')
-      await page.type('[role=dialog] textarea', 'Please keep this wording')
+      await page.type('[role=dialog] textarea', '@Codex Please keep this wording')
       await page.focus('[role=dialog] textarea')
       await page.keyboard.down('Control')
       await page.keyboard.press('Enter')
       await page.keyboard.up('Control')
       await page.waitForFunction(() => !!document.body.dataset.post)
       expect(JSON.parse(await page.evaluate(() => document.body.dataset.post!))).toMatchObject({
-        text: 'Please keep this wording',
+        text: '@Codex Please keep this wording',
         elementId: 'subtitle',
       })
+      await click('Choose chat')
+      await click('Assign')
+      await page.waitForFunction(() => document.querySelector('[role=dialog]')?.textContent?.includes('Pending'))
     }
     await click('Wipe')
     await page.waitForSelector('[aria-label="Reveal previous version"]')

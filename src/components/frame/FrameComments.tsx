@@ -1,4 +1,4 @@
-import { inboxMention } from '../../../shared/commentInbox'
+import { showSavedRequest } from '../CommentInbox'
 import { type ReactNode, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, Frame } from '../../../shared/types'
@@ -184,10 +184,7 @@ export function FrameComments({
                     })
                     .then((c) => {
                       posthog.capture('element_comment_created')
-                      if (inboxMention(text.trim()) && !c.forAgent && useStore.getState().canvas?.id === c.canvasId) {
-                        useStore.getState().upsertComment(c)
-                        useStore.getState().setOpenCommentThread(c.id)
-                      }
+                      showSavedRequest(c, true)
                     })
                     .catch((err) => {
                       /* an @mention past the free tier raises the wall */
