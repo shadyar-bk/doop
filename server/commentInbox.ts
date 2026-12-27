@@ -9,7 +9,7 @@ import { loadedComment, loadedComments } from './actions/commentLog.ts'
 import { store } from './store.ts'
 import { htmlLoaded } from './frameHtml.ts'
 
-type Registration = Recipient & { owner: string; canvas: string; until: number }
+type Registration = Recipient & { owner: string; canvas: string; until: number; incarnation: string }
 const active = new Map<string, Registration>()
 const ttl = 5 * 60_000
 
@@ -39,7 +39,8 @@ export function register(
       prev.label !== details.label)
   )
     return
-  const entry = { ...details, id, owner, canvas, until: now + ttl }
+  const entry = prev ?? { ...details, id, owner, canvas, until: now + ttl, incarnation: randomUUID() }
+  entry.until = now + ttl
   active.set(id, entry)
   return entry
 }
@@ -189,11 +190,18 @@ export function accept(c: ElementComment, r: Registration, generation: string, r
   changeInbox(c, { ...a, state: 'claimed', receipt })
   return true
 }
-export type Lease = { commentId: string; generation: string; id: string; receipt: string }
+export type Lease = { incarnation: string; commentId: string; generation: string; id: string; receipt: string }
 export function claimed(lease: Lease) {
   const c = loadedComment(lease.commentId),
     r = active.get(lease.id)
-  if (c && r && c.inbox?.state === 'claimed' && c.inbox.receipt === lease.receipt && current(c, r, lease.generation))
+  if (
+    c &&
+    r &&
+    r.incarnation === lease.incarnation &&
+    c.inbox?.state === 'claimed' &&
+    c.inbox.receipt === lease.receipt &&
+    current(c, r, lease.generation)
+  )
     return c
 }
 export async function authorizeEdit(lease: Lease) {
@@ -201,9 +209,22 @@ export async function authorizeEdit(lease: Lease) {
   const canvas = c && store.getCanvas(c.canvasId)
   if (!canvas || !(await canEditCanvas(c.fromUserId, canvas))) throw new Error('Assignment unavailable.')
 }
+function editDigest(find: string, replace: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([find, replace]))
+    .digest('base64url')
+}
+export function recordInboxEdit(lease: Lease, find: string, replace: string, applied: number) {
+  const c = loadedComment(lease.commentId)
+  if (!c || c.inbox?.generation !== lease.generation) return
+  edit(c).routing = { ...c.routing, applied, editDigest: editDigest(find, replace) }
+  stored.saveComment(c)
+  broadcast(c.canvasId, { type: 'comment', comment: c })
+}
 export function permitsEdit(frame: Frame, lease: Lease, find: string, replace: string, revision?: number) {
   const c = claimed(lease)
   if (!c || c.frameId !== frame.id || revision === undefined || revision !== c.inbox?.revision) return false
+  if (c.routing?.editDigest === editDigest(find, replace)) return false
   const at = frame.html.indexOf(find)
   if (!find || find === replace || at < 0 || at !== frame.html.lastIndexOf(find)) return false
   if (!c.elementId) return true

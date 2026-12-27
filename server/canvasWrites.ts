@@ -1,6 +1,6 @@
 import { reviewRevision } from '../shared/reviewRevision.ts'
 import { composedHtml } from './frameCompose.ts'
-import { authorizeEdit, permitsEdit, type Lease } from './commentInbox.ts'
+import { authorizeEdit, permitsEdit, recordInboxEdit, type Lease } from './commentInbox.ts'
 import { pendingPropertyCommit } from './propertyCommit.ts'
 import { env } from './env.ts'
 import { writeServerProperty } from './serverPropertyEdit.ts'
@@ -1126,15 +1126,22 @@ function editChecked(command: EditFrameHtmlCommand): EditFrameHtmlResult | Promi
   const frame = store.getFrame(command.frameId)
   if (!frame) return { ok: false, missing: true }
   const { canvasId } = frame
-  return editWithWorker(
-    frame,
-    command,
-    () => {
-      checkCommand(canvasId, command)
-      return editInline(command)
+  return whenWritten(
+    editWithWorker(
+      frame,
+      command,
+      () => {
+        checkCommand(canvasId, command)
+        return editInline(command)
+      },
+      () => checkCommand(canvasId, command),
+      command.inbox ? () => authorizeEdit(command.inbox!) : undefined,
+    ),
+    (result) => {
+      if (result.ok && command.inbox)
+        recordInboxEdit(command.inbox, command.find, command.replace, result.frame.updatedAt)
+      return result
     },
-    () => checkCommand(canvasId, command),
-    command.inbox ? () => authorizeEdit(command.inbox!) : undefined,
   )
 }
 
