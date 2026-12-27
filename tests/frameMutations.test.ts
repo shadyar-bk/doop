@@ -11,7 +11,7 @@ import {
   trackSave,
   undo,
 } from '../src/lib/history'
-import { rotateBy, saveFramesHtml } from '../src/lib/actions/edits'
+import { rotateBy, roundFramesToPixel, saveFramesHtml } from '../src/lib/actions/edits'
 import { commitFrameEdit, commitVersionedFrame } from '../src/lib/frameMutations'
 import { saveFrameHtml, setFramesHidden, setFramesLocked } from '../src/lib/layerEdits'
 import { useStore } from '../src/lib/store'
@@ -54,6 +54,23 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+it('rounds only fractional fields so a delayed position edit cannot undo a newer resize', async () => {
+  const update = vi.mocked(api.updateFrame)
+  useStore.getState().patchFramesLocal({ a: { x: 1.4 }, b: { width: 100.6, height: 100.2 } })
+  roundFramesToPixel()
+  expect(update.mock.calls).toEqual([
+    ['a', { x: 1 }],
+    ['b', { width: 101, height: 100 }],
+  ])
+  roundFramesToPixel()
+  expect(update).toHaveBeenCalledTimes(2)
+  useStore.getState().patchFrameLocal('a', { width: 120 })
+  await undo()
+  expect(current('a')).toMatchObject({ x: 1.4, width: 120 })
+  await redo()
+  expect(current('a')).toMatchObject({ x: 1, width: 120 })
 })
 
 it.each(['rotate', 'replace all'])('waits for every %s write when one fails before undo', async (command) => {
