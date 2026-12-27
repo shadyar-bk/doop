@@ -35,6 +35,32 @@ export let vCursorSheet: CSSStyleSheet | null = null
 let canvasCursor: string | null = null
 let cursorRule = ''
 
+/* On macOS Chromium can reuse a 28px system font at 1x for 14px at
+   2x, including its optical size. An unsupported axis keys the font cache
+   by density without changing the font's own automatic optical sizing.
+   A universal rule would shadow inherited axes, so skip authored settings. */
+let densityRule: CSSMediaRule | undefined
+export function syncFontDensity(html: string) {
+  if (!vSheet || navigator.platform !== 'MacIntel' || !/Chrom(?:e|ium)\//.test(navigator.userAgent)) return
+  const enabled =
+    /(?:\bsystem-ui|\bui-sans-serif|-apple-system)\b/i.test(html) &&
+    !/font-(?:variation-settings|optical-sizing)\s*:/i.test(html)
+  if (!densityRule && enabled) {
+    /* Resolution queries change before layout. Cover 16x canvas zoom on
+       up to 4x displays. Switching text rendering on adjacent densities
+       also invalidates Chromium's cached 16px at 3x for 12px at 4x. */
+    let rules = ''
+    for (let d = 2; d <= 64; d++) {
+      const rendering = d % 2 ? 'auto' : 'geometricPrecision'
+      rules += `@media(min-resolution:${d}dppx){*{font-variation-settings:"D00P" ${d}}:where(:root){text-rendering:${rendering}}}`
+    }
+    const index = vSheet.insertRule(`@media all{${rules}}`, vSheet.cssRules.length)
+    densityRule = vSheet.cssRules[index] as CSSMediaRule
+  }
+  const media = enabled ? 'all' : 'not all'
+  if (densityRule && densityRule.media.mediaText !== media) densityRule.media.mediaText = media
+}
+
 export function installSheets(): void {
   try {
     vSheet = new CSSStyleSheet()

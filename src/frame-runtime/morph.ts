@@ -2,7 +2,7 @@ import { markDesignHeadNode, isScriptMadeStyle } from './designHead'
 import { syncCropVisibility } from './cropVisibility'
 import { syncPathVisibility } from './paths'
 import { replayScript } from './replay'
-import { holdStill, releaseStill, vSheet } from './sheets'
+import { holdStill, releaseStill, syncFontDensity, vSheet } from './sheets'
 import { rebaseStyleEdits } from './styles'
 
 /* The parent posts HTML in and the runtime morphs the live DOM to match:
@@ -156,6 +156,7 @@ function activateScripts(): void {
 export function render(html: string): void {
   holdStill()
   try {
+    syncFontDensity(html)
     morph(html)
   } finally {
     releaseStill()
