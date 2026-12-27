@@ -1,3 +1,7 @@
+import { hasInboxLead } from '../../shared/commentInbox.ts'
+import { createHash } from 'node:crypto'
+import { assign, changeInbox, recipients } from '../commentInbox.ts'
+import { loadedComment, locateComment } from '../actions/commentLog.ts'
 import { newElementId } from '../../shared/elementId.ts'
 import { canvasPages } from '../../shared/pages.ts'
 import { canEditComment, type CommentAnchorInput } from '../../shared/comments.ts'
@@ -13,6 +17,26 @@ import { requireCanvas, refuseAgentMention, requireFrame } from '../middleware/c
 import { loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 export function mountCommentRoutes(app: express.Express): void {
+  app.post('/api/comments/:id/inbox', async (req, res) => {
+    const c = await locateComment(req.params.id)
+    if (!c || c.fromUserId !== req.user!.id || c.authorKind !== 'user' || c.forAgent) return res.sendStatus(404)
+    if (!(await requireCanvas(req, res, c.canvasId, 'edit'))) return
+    if (c.frameId) await store.loadForFrames(c.canvasId, [c.frameId])
+    if (loadedComment(c.id) !== c || c.resolvedAt || c.inbox?.state === 'answered') return res.sendStatus(409)
+    const choices = recipients(c, req.user!.id)
+    const version = createHash('sha256')
+      .update(JSON.stringify([c, c.frameId && store.getFrame(c.frameId)?.updatedAt, choices]))
+      .digest('base64url')
+    if (req.body?.recipient === undefined) return res.json({ choices, version })
+    if (req.body.version !== version) return res.sendStatus(409)
+    if (req.body.recipient === null) changeInbox(c)
+    else {
+      const chosen = choices.find((r) => r.id === req.body.recipient)
+      if (!chosen) return res.sendStatus(409)
+      assign(c, chosen)
+    }
+    res.json(c)
+  })
   /* An element comment stamps the element’s id. If the stamp fails, the request rolls back. */
   app.post('/api/frames/:id/comments', async (req, res) => {
     const frame = await requireFrame(req, res, req.params.id, 'comment')
@@ -28,6 +52,7 @@ export function mountCommentRoutes(app: express.Express): void {
        so it's metered like a card; plain comments and replies stay free */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
     if (mentionedRole(mentions.roleText, actions.canvasRoster(frame.canvasId))) {
+      if (hasInboxLead(text)) return res.status(400).json({ error: 'Choose one agent.' })
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
@@ -91,6 +116,7 @@ export function mountCommentRoutes(app: express.Express): void {
     if (await refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
     if (mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) {
+      if (hasInboxLead(body)) return res.status(400).json({ error: 'Choose one agent.' })
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
@@ -132,6 +158,7 @@ export function mountCommentRoutes(app: express.Express): void {
     /* same rule as a fresh comment: only an @mention costs a resident task */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
     if (mentionedRole(mentions.roleText, actions.canvasRoster(found.canvasId))) {
+      if (hasInboxLead(text)) return res.status(400).json({ error: 'Choose one agent.' })
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })

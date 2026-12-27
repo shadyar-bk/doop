@@ -73,6 +73,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   const input = args as Record<string, unknown> | undefined
   // Image links need only dimensions. A PDF reads its pages and an element id needs its frame's HTML.
   const indexOnly =
+    tool === 'comment_inbox' ||
     (tool === 'get_canvas' && isCompactCanvasView(input?.view)) ||
     (tool === 'export_frame' && input?.format !== 'pdf' && input?.format !== 'print-pdf') ||
     (tool === 'export_layer' && !input?.element_id)

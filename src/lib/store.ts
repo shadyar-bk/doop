@@ -1,3 +1,4 @@
+import { retainedComments } from '../../shared/commentInbox'
 import { create } from 'zustand'
 import { noteLocalHtml } from './localEdits'
 import type { FrameStatus } from '../../shared/frameStatuses'
@@ -813,7 +814,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       const comments = s.comments.some((x) => x.id === c.id)
         ? s.comments.map((x) => (x.id === c.id ? c : x))
-        : [c, ...s.comments].slice(0, 100)
+        : retainedComments([c, ...s.comments])
       return withComments(s, comments)
     }),
   upsertFeedback: (fb) =>

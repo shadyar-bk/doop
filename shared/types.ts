@@ -615,6 +615,7 @@ export interface TaskFeedback {
  *  (world coordinates) and no `frameId`. An element comment whose element
  *  could not be found again has `frameId` and `snippet` only. */
 export interface ElementComment {
+  inbox?: import('./commentInbox').Assignment
   id: string
   canvasId: string
   /** the frame the element lives in; absent on a canvas comment */

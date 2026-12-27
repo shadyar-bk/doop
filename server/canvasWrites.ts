@@ -1,5 +1,6 @@
 import { reviewRevision } from '../shared/reviewRevision.ts'
 import { composedHtml } from './frameCompose.ts'
+import { authorizeEdit, permitsEdit, type Lease } from './commentInbox.ts'
 import { pendingPropertyCommit } from './propertyCommit.ts'
 import { env } from './env.ts'
 import { writeServerProperty } from './serverPropertyEdit.ts'
@@ -157,6 +158,8 @@ export type WriteFrameCommand = {
  *  frame did not hold (server/inlineData.ts, worded for the surface in `inline`). */
 export type EditFrameHtmlCommand = {
   type: 'edit-frame-html'
+  ifUpdatedAt?: number
+  inbox?: Lease
   frameId: string
   find: string
   replace: string
@@ -1016,6 +1019,15 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
 /** What the caller asserts, checked as the write starts: the frame is on `canvasId`, and still
  *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before. */
 function checkCommand(canvasId: string, command: CanvasWrite) {
+  if (command.type === 'edit-frame-html' && command.inbox) {
+    const frame = store.getFrame(command.frameId)
+    if (
+      !frame ||
+      isActorCanvas(canvasId) ||
+      !permitsEdit(frame, command.inbox, command.find, command.replace, command.ifUpdatedAt)
+    )
+      throw new Error('Assignment unavailable or outside the pin.')
+  }
   checkComponentFiles(canvasId, command)
   if (command.type === 'change-instances') {
     if (!env.isProduction && env.DOOP_TEST_HOOKS && env.DOOP_TEST_COMPONENT_CUTOVER)
@@ -1101,20 +1113,38 @@ function saveLocally(canvasId: string, command: WriteFrameCommand): SavedFrame |
 /** The find-and-replace, the inline-data check on its result and the write, in the order the
  *  MCP tool and the resident ran them. */
 function editLocally(command: EditFrameHtmlCommand): EditFrameHtmlResult | Promise<EditFrameHtmlResult> {
+  const lease = command.inbox
+  if (!lease) return editChecked(command)
+  return authorizeEdit(lease).then(() => {
+    const frame = store.getFrame(command.frameId)
+    if (!frame) throw new Error('Read the current source and ask for review.')
+    checkCommand(frame.canvasId, command)
+    return editChecked(command)
+  })
+}
+function editChecked(command: EditFrameHtmlCommand): EditFrameHtmlResult | Promise<EditFrameHtmlResult> {
   const frame = store.getFrame(command.frameId)
   if (!frame) return { ok: false, missing: true }
   const { canvasId } = frame
-  return editWithWorker(frame, command, () => {
-    checkCommand(canvasId, command)
-    return editInline(command)
-  })
+  return editWithWorker(
+    frame,
+    command,
+    () => {
+      checkCommand(canvasId, command)
+      return editInline(command)
+    },
+    () => checkCommand(canvasId, command),
+    command.inbox ? () => authorizeEdit(command.inbox!) : undefined,
+  )
 }
 
 function editInline(command: EditFrameHtmlCommand): EditFrameHtmlResult {
   const frame = store.getFrame(command.frameId)
   if (!frame) return { ok: false, missing: true }
   /* in whichever form the text was copied from: compact, stored, or the full form */
-  const edit = editFrameHtml(frame, command.find, command.replace)
+  const edit = command.inbox
+    ? { html: frame.html.replace(command.find, () => command.replace) }
+    : editFrameHtml(frame, command.find, command.replace)
   if ('problem' in edit) return { ok: false, problem: edit }
   /* the edited document, so a URI completed across the replacement's edges is caught too.
      Every form it may have been made in counts as what the frame already held */
