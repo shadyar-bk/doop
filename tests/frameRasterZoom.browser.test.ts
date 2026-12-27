@@ -105,4 +105,96 @@ describe.skipIf(!findBrowserPath())('settled canvas zoom', () => {
     await page.evaluate((p) => window.zoom(1, p), path)
     expect(await page.evaluate(() => window.rect('.foot'))).toEqual(rest.foot)
   })
+
+  it('matches unmodified system text at 1x and preserves inherited font axes across renders', async () => {
+    const frame = (await (await page.waitForSelector('iframe'))!.contentFrame())!
+    const samples = Array.from(
+      { length: 63 },
+      (_, i) => `<span style="font-size:${10 + i}px">No sign-up HD streams Subtitles</span>`,
+    ).join('')
+    for (const [id, settings] of [
+      ['auto', ''],
+      ['custom', 'font-variation-settings:"wght" 650,"opsz" 21;font-optical-sizing:none'],
+    ] as const) {
+      const html = `<style>body{font:16px system-ui}span,h1{display:block;width:max-content}</style>
+        <main id="${id}" style='${settings}'><h1 style="font-size:28px">Heading</h1>${samples}</main>`
+      const expected = await page.evaluate((html) => {
+        const baseline = document.createElement('iframe')
+        document.body.append(baseline)
+        const doc = baseline.contentDocument!
+        doc.body.innerHTML = html
+        const widths = Array.from(doc.querySelectorAll('h1,span'), (el) => el.getBoundingClientRect().width)
+        baseline.remove()
+        document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'doop:html', html }, '*')
+        return widths
+      }, html)
+      await frame.waitForSelector('#' + id)
+      const widths = () => frame.$$eval('h1,span', (els) => els.map((el) => el.getBoundingClientRect().width))
+      expect(await widths()).toEqual(expected)
+      for (const zoom of [1.23, 2.3, 4, 8, 16, 1]) {
+        await page.evaluate((k) => window.zoom(k), zoom)
+        const actual = await widths()
+        expect(Math.max(...actual.map((w, i) => Math.abs(w - expected[i]!))), id + zoom).toBeLessThan(0.1)
+      }
+      if (settings) {
+        expect(await frame.$eval('span', (el) => getComputedStyle(el).fontVariationSettings)).toBe(
+          '"opsz" 21, "wght" 650',
+        )
+      }
+    }
+  })
+
+  it.each([1, 2])(
+    'keeps system-font wrapping and centered controls fixed at device scale %i',
+    async (deviceScaleFactor) => {
+      await page.setViewport({ width: 1200, height: 900, deviceScaleFactor })
+      await page.evaluate(() => {
+        const frame = document.querySelector('iframe')!
+        frame.style.width = '402px'
+        frame.contentWindow!.postMessage(
+          {
+            type: 'doop:html',
+            html: `<style>
+        body{margin:0;padding:0 16px;font:400 14px/20px ui-sans-serif,system-ui,sans-serif}
+        ul{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;list-style:none;padding:0}
+        li{display:flex;gap:6px}li::before{content:"";width:14px;flex:none}
+        </style><div style="font-size:28px">Heading</div>
+        <ul><li>No sign-up</li><li>No ads</li><li>HD streams</li><li>Subtitles</li></ul><div id="cta">Continue</div>`,
+          },
+          '*',
+        )
+      })
+      await page.waitForFunction(async () => !!(await window.rect('#cta')))
+      const measure = () =>
+        page.evaluate(async () => {
+          const labels = await Promise.all([1, 2, 3, 4].map((i) => window.rect(`li:nth-child(${i})`)))
+          return [...labels.flatMap(({ x, y, width }) => [x, y, width]), (await window.rect('#cta')).y]
+        })
+      const original = await measure()
+      for (const zoom of [0.54, 1.23, 2.3, 1.23, 0.54, 4, 8, 16, 1]) {
+        await page.evaluate((k) => window.zoom(k), zoom)
+        const positions = await measure()
+        positions.forEach((value, i) => expect(Math.abs(value - original[i]!), 'zoom ' + zoom).toBeLessThan(0.1))
+      }
+    },
+  )
+
+  it('keeps 12px text distinct from 16px when moving from 3x to 4x density', async () => {
+    const sizes = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 64, 72]
+    await page.evaluate((sizes) => {
+      const html =
+        '<style>body{font-family:system-ui}span{display:block;width:max-content;white-space:nowrap}</style>' +
+        sizes.map((size) => `<span id="s${size}" style="font-size:${size}px">The quick brown fox 123</span>`).join('')
+      document.querySelector('iframe')!.contentWindow!.postMessage({ type: 'doop:html', html }, '*')
+    }, sizes)
+    await page.waitForFunction(async () => !!(await window.rect('#s72')))
+    const widths = () =>
+      page.evaluate((sizes) => Promise.all(sizes.map(async (n) => (await window.rect('#s' + n)).width)), sizes)
+    const original = await widths()
+    for (const zoom of [1.23, 2.3, 4, 8, 16, 1]) {
+      await page.evaluate((k) => window.zoom(k), zoom)
+      const actual = await widths()
+      actual.forEach((w, i) => expect(Math.abs(w - original[i]!), `${sizes[i]}px at ${zoom}`).toBeLessThan(0.1))
+    }
+  })
 })
