@@ -1,3 +1,4 @@
+import { destination, type Routing } from '../../shared/commentInbox.ts'
 import { callJson } from './client.ts'
 import type { Context, Outcome } from './context.ts'
 import { CliError, EXIT, usage } from './errors.ts'
@@ -24,6 +25,10 @@ interface Feedback {
 }
 
 interface Comment {
+  inbox?: unknown
+  routing?: Routing
+  authorKind?: string
+  forAgent?: boolean
   id: string
   frameId?: string
   elementId?: string
@@ -110,7 +115,15 @@ export async function wait(context: Context): Promise<Outcome> {
       /* comments first: reading them claims nothing, so a failure there loses nothing.
          get_feedback assigns what it returns to this agent, and nothing may fail after it */
       const comments = wantComments
-        ? (await readComments()).filter((comment) => comment.at > since && comment.from !== me)
+        ? (await readComments()).filter(
+            (comment) =>
+              comment.at > since &&
+              comment.from !== me &&
+              !comment.inbox &&
+              !comment.forAgent &&
+              comment.authorKind !== 'agent' &&
+              !destination(comment),
+          )
         : []
       const feedback = wantFeedback ? await pollFeedback() : []
       failures = 0
