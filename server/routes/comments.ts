@@ -1,4 +1,4 @@
-import { hasInboxLead } from '../../shared/commentInbox.ts'
+import { conflictingDestinations } from '../../shared/commentInbox.ts'
 import { createHash } from 'node:crypto'
 import { assign, changeInbox, recipients } from '../commentInbox.ts'
 import { loadedComment, locateComment } from '../actions/commentLog.ts'
@@ -24,15 +24,22 @@ export function mountCommentRoutes(app: express.Express): void {
     if (c.frameId) await store.loadForFrames(c.canvasId, [c.frameId])
     if (loadedComment(c.id) !== c || c.resolvedAt || c.inbox?.state === 'answered') return res.sendStatus(409)
     const choices = recipients(c, req.user!.id)
-    const version = createHash('sha256')
-      .update(JSON.stringify([c, c.frameId && store.getFrame(c.frameId)?.updatedAt, choices]))
+    const basis = createHash('sha256')
+      .update(JSON.stringify([c, c.frameId && store.getFrame(c.frameId)?.updatedAt]))
       .digest('base64url')
-    if (req.body?.recipient === undefined) return res.json({ choices, version })
-    if (req.body.version !== version) return res.sendStatus(409)
+    // Bind confirmation to this pin and the selected scope, independent of other chats.
+    const fingerprint = (r: (typeof choices)[number]) =>
+      createHash('sha256')
+        .update(JSON.stringify([basis, r]))
+        .digest('base64url')
+    if (req.body?.recipient === undefined)
+      return res.json({ choices, version: [basis, ...choices.map(fingerprint)].join('.') })
+    const [version, ...offered] = typeof req.body.version === 'string' ? req.body.version.split('.') : []
+    if (version !== basis) return res.sendStatus(409)
     if (req.body.recipient === null) changeInbox(c)
     else {
       const chosen = choices.find((r) => r.id === req.body.recipient)
-      if (!chosen) return res.sendStatus(409)
+      if (!chosen || !offered.includes(fingerprint(chosen))) return res.sendStatus(409)
       assign(c, chosen)
     }
     res.json(c)
@@ -51,8 +58,10 @@ export function mountCommentRoutes(app: express.Express): void {
     /* a comment that @mentions a resident agent is a new command to the team,
        so it's metered like a card; plain comments and replies stay free */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
-    if (mentionedRole(mentions.roleText, actions.canvasRoster(frame.canvasId))) {
-      if (hasInboxLead(text)) return res.status(400).json({ error: 'Choose one agent.' })
+    const resident = mentionedRole(mentions.roleText, actions.canvasRoster(frame.canvasId))
+    if (conflictingDestinations(mentions.roleText, !!resident))
+      return res.status(400).json({ error: 'Choose one agent.' })
+    if (resident) {
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
@@ -115,8 +124,10 @@ export function mountCommentRoutes(app: express.Express): void {
     const mentions = await resolveCommentMentions(canvas, body, { picked: req.body?.mentions })
     if (await refuseAgentMention(req, res, canvas.id, mentions.roleText)) return
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
-    if (mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))) {
-      if (hasInboxLead(body)) return res.status(400).json({ error: 'Choose one agent.' })
+    const resident = mentionedRole(mentions.roleText, actions.canvasRoster(canvas.id))
+    if (conflictingDestinations(mentions.roleText, !!resident))
+      return res.status(400).json({ error: 'Choose one agent.' })
+    if (resident) {
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })
@@ -157,8 +168,10 @@ export function mountCommentRoutes(app: express.Express): void {
     if (await refuseAgentMention(req, res, found.canvasId, mentions.roleText)) return
     /* same rule as a fresh comment: only an @mention costs a resident task */
     let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
-    if (mentionedRole(mentions.roleText, actions.canvasRoster(found.canvasId))) {
-      if (hasInboxLead(text)) return res.status(400).json({ error: 'Choose one agent.' })
+    const resident = mentionedRole(mentions.roleText, actions.canvasRoster(found.canvasId))
+    if (conflictingDestinations(mentions.roleText, !!resident))
+      return res.status(400).json({ error: 'Choose one agent.' })
+    if (resident) {
       gate = await allowance.consumeResidentTask(req.user!.id)
       if (!gate.ok) {
         return res.status(403).json({ error: 'resident_limit', used: gate.used, limit: gate.limit })

@@ -1,7 +1,7 @@
 import { canEditCanvas } from './access.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { parse, type DefaultTreeAdapterMap } from 'parse5'
-import { inboxMention, type Recipient, type Assignment } from '../shared/commentInbox.ts'
+import { destination, type Recipient, type Assignment } from '../shared/commentInbox.ts'
 import type { ElementComment, Frame } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { broadcast, edit, stored } from './actions/effects.ts'
@@ -101,9 +101,10 @@ export function candidates(
   path: string[] | undefined,
   now = Date.now(),
 ): Recipient[] {
-  const kind = inboxMention(c.text)
+  const kind = destination(c)
   if (
     !kind ||
+    c.routing?.lost ||
     c.authorKind !== 'user' ||
     c.fromUserId !== owner ||
     c.resolvedAt ||
@@ -150,6 +151,7 @@ export function pending(r: Registration) {
   return loadedComments(r.canvas).filter(
     (c) =>
       !c.resolvedAt &&
+      (!c.frameId || store.getFrame(c.frameId)?.canvasId === c.canvasId) &&
       c.fromUserId === r.owner &&
       c.inbox?.recipient.id === r.id &&
       c.inbox.state !== 'answered' &&

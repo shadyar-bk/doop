@@ -1,4 +1,12 @@
 export type InboxKind = 'Codex' | 'Claude' | 'MCP'
+export type Routing = { kind?: InboxKind | 'person'; lost?: boolean; applied?: number; editDigest?: string }
+export function destination(c: { text: string; routing?: Routing }) {
+  return c.routing?.kind === 'person' ? undefined : (c.routing?.kind ?? inboxMention(c.text))
+}
+export function conflictingDestinations(roleText: string, resident: boolean) {
+  const names = roleText.match(/(?:^|\s)@(codex|claude|mcp)\b/gi) ?? []
+  return names.length > 1 || (resident && names.length > 0)
+}
 export type Recipient = { id: string; label: string; kind: InboxKind; frame?: string; element?: string }
 export type Assignment = {
   recipient: Recipient
@@ -19,13 +27,14 @@ export function inboxMention(text: string): InboxKind | undefined {
 }
 
 // A pending reply needs its root even when both have left the recent window.
-export function retainedComments<T extends { id: string; parentId?: string; inbox?: Assignment; resolvedAt?: number }>(
-  list: T[],
-) {
+export function retainedComments<
+  T extends { id: string; parentId?: string; inbox?: Assignment; routing?: Routing; resolvedAt?: number },
+>(list: T[]) {
   if (list.length <= 100) return list
   const keep = new Set<string>()
   for (const c of list)
-    if (c.inbox && !c.resolvedAt) {
+    if ((c.inbox || (c.routing?.kind && c.routing.kind !== 'person')) && !c.resolvedAt) {
+      if (c.inbox?.replyId) keep.add(c.inbox.replyId)
       keep.add(c.id)
       if (c.parentId) keep.add(c.parentId)
     }
