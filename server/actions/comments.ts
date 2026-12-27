@@ -1,3 +1,4 @@
+import { inboxMention } from '../../shared/commentInbox.ts'
 import { claimed, changeInbox, type Lease } from '../commentInbox.ts'
 import { findMentions, type Mentionable, type ResolvedMentions } from '../../shared/personMentions.ts'
 import { nanoid } from 'nanoid'
@@ -76,7 +77,8 @@ export const moveComment = atomic(async function moveComment(
       y: _y,
       ...rest
     } = c
-    const next: ElementComment = { ...rest, ...fields }
+    const routing = { ...rest.routing, lost: ('frame' in anchor && anchor.lost) || undefined }
+    const next: ElementComment = { ...rest, ...fields, ...(rest.routing || routing.lost ? { routing } : {}) }
     list[i] = next
     recordUndo(() => {
       const at = list.indexOf(next)
@@ -124,6 +126,8 @@ export function editComment(
   }
   edit(c).text = text
   delete c.inbox
+  const tag = inboxMention(text)
+  if (c.routing || tag) c.routing = { ...c.routing, kind: c.routing?.kind === 'person' && tag ? 'person' : tag }
   c.editedAt = Math.max(Date.now(), (c.editedAt ?? c.at) + 1)
   stored.saveComment(c)
   broadcast(c.canvasId, { type: 'comment', comment: c })
@@ -196,6 +200,7 @@ function replyAnchor({ root, frame }: { root: ElementComment; frame?: Frame }): 
     const point = root.x !== undefined && root.y !== undefined ? { point: { x: root.x, y: root.y } } : {}
     return {
       frame,
+      ...(root.routing?.lost ? { lost: true } : {}),
       ...(root.elementId ? { elementId: root.elementId } : {}),
       snippet: root.snippet,
       ...point,
@@ -246,7 +251,17 @@ function postComment(
      after a restart, so two messages must never share a timestamp */
   const at = Math.max(Date.now(), (list[0]?.at ?? 0) + 1)
   const frame = 'frame' in anchor ? anchor.frame : undefined
+  const tag = kind === 'user' && inboxMention(clean)
+  const lost = 'frame' in anchor && anchor.lost
   const comment: ElementComment = {
+    ...(tag || lost
+      ? {
+          routing: {
+            ...(tag ? { kind: inboxMention(mentions?.roleText ?? clean) ?? 'person' } : {}),
+            ...(lost ? { lost: true } : {}),
+          },
+        }
+      : {}),
     id: nanoid(8),
     canvasId,
     ...anchorFields(anchor),

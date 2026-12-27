@@ -27,6 +27,7 @@ import { isFrameStreaming } from './playback.ts'
 export type CommentAnchor =
   | {
       frame: Frame
+      lost?: boolean
       elementId?: string
       snippet: string
       point?: { x: number; y: number }
@@ -205,7 +206,12 @@ export async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: str
     })
     if (stamped) return { frame: stamped.frame, elementId: stamped.id, snippet, ...placement }
   }
-  return { frame, snippet: '', ...(point ? { point } : {}) }
+  return {
+    frame,
+    ...(onElement || isElementId(input.elementId) ? { lost: true } : {}),
+    snippet: '',
+    ...(point ? { point } : {}),
+  }
 }
 
 /** The anchor as it is written onto a comment; what the anchor does not

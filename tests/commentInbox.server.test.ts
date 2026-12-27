@@ -327,3 +327,82 @@ it('expires registrations without changing the selected recipient, and ranks par
   expect(candidates({ ...c, authorKind: 'agent' }, 'me', path)).toEqual([])
   renew(exact.id, true)
 })
+it('same-name person', async () => {
+  const person = await new Client(server).signUp('codex@example.test', 'Codex')
+  const id = (await (await person.post('/api/canvases', { name: 'Personal' })).json()).id
+  await person.patch('/api/canvases/' + id, { linkAccess: 'edit' })
+  const people = await (await owner.get('/api/canvases/' + id + '/people')).json()
+  const user = (people.people ?? people).find((p: { name: string }) => p.name === 'Codex')
+  const f = await (await owner.post('/api/canvases/' + id + '/frames', { name: 'X', html: '<p>Hi</p>' })).json()
+  const h = randomUUID()
+  await call(h, 'register', { canvas_id: id, kind: 'Codex', label: 'machine' })
+  for (const mentions of [[user.id], ['agent:Codex']]) {
+    const c = await (
+      await owner.post('/api/frames/' + f.id + '/comments', {
+        text: '@Codex check',
+        selector: 'body',
+        x: 10,
+        y: 20,
+        mentions,
+      })
+    ).json()
+    const preview = await (await owner.post('/api/comments/' + c.id + '/inbox', {})).json()
+    expect(preview.choices).toHaveLength(mentions[0] === user.id ? 0 : 1)
+  }
+})
+it('unrelated disconnect preserves intact choice', async () => {
+  const { url, frame_id, element_id } = await pin()
+  const a = randomUUID(),
+    b = randomUUID()
+  for (const handle of [a, b])
+    await call(handle, 'register', { kind: 'Claude', label: 'Identical', frame_id, element_id })
+  const { version, choices } = await (await owner.post(url, {})).json()
+  await call(b, 'close')
+  const old = await owner.post(url, { version, recipient: choices[0].id })
+  expect(old.status).toBe(200)
+  expect(await call(a, 'poll')).toHaveLength(1)
+})
+it('keeps unassigned requests and answers through history rollover', async () => {
+  const { url, comment_id } = await pin()
+  const claimed = await claimPin()
+  const reply = await call(claimed.handle, 'answer', { ...claimed.attempt, reply: 'Review me' })
+  for (let i = 0; i < 101; i++)
+    expect((await owner.post('/api/comments/' + comment_id + '/replies', { text: 'later ' + i })).ok).toBe(true)
+  await server.settleWrites()
+  await server.dropIdle(canvas)
+  expect((await owner.post(url, {})).status).toBe(200)
+  expect((await owner.post('/api/comments/' + reply.reply_id + '/replies', { text: 'Thanks' })).ok).toBe(true)
+})
+it('refuses a lost element, its replies and deleted frames', async () => {
+  const { frame_id, handle, scope } = await claimPin()
+  const h = randomUUID()
+  await call(h, 'register', { ...scope, element_id: undefined })
+  const c = await (
+    await owner.post('/api/frames/' + frame_id + '/comments', {
+      selector: 'body > button:nth-of-type(12)',
+      snippet: '<button>Lost</button>',
+      text: '@MCP change',
+      x: 4,
+      y: 8,
+    })
+  ).json()
+  const reply = await (await owner.post('/api/comments/' + c.id + '/replies', { text: '@MCP also' })).json()
+  for (const pin of [c, reply]) {
+    expect(pin.routing.lost).toBe(true)
+    expect((await (await owner.post('/api/comments/' + pin.id + '/inbox', {})).json()).choices).toEqual([])
+  }
+  expect((await owner.delete('/api/frames/' + frame_id)).ok).toBe(true)
+  expect(await call(handle, 'poll')).toEqual([])
+})
+it('refuses competing destinations in either order on both transports', async () => {
+  const { comment_id } = await pin()
+  for (const text of ['@Doop @Codex change', '@Codex @MCP change', 'Please @Claude and @Doop change']) {
+    expect((await owner.post('/api/comments/' + comment_id + '/replies', { text })).status).toBe(400)
+    const result = await agent.callTool({
+      name: 'reply_to_comment',
+      arguments: { canvas_id: canvas, comment_id, agent_name: 'Codex', text },
+    })
+    expect(JSON.stringify(result.content)).toContain('Choose one agent')
+  }
+  expect((await owner.post('/api/comments/' + comment_id + '/replies', { text: '@Doop alone' })).status).toBe(403)
+})

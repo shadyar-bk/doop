@@ -1,3 +1,4 @@
+import { conflictingDestinations } from '../../../shared/commentInbox.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { store } from '../../store.ts'
@@ -92,6 +93,7 @@ export function registerCollaborationTools(server: McpServer, ctx: ToolContext):
       /* an @mention commands the resident agent to change frames — the REST
          reply route holds comment-only visitors to the same rule */
       const mentioned = mentionedRole(mentions.roleText, actions.canvasRoster(canvas_id))
+      if (conflictingDestinations(mentions.roleText, !!mentioned)) return err('Choose one agent.')
       if (mentioned && !(await canvasFor(canvas_id, 'edit')))
         return err('asking an agent to change the canvas needs edit access')
       const actor = actorFrom(agent_name)

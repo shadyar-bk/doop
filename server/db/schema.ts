@@ -670,6 +670,7 @@ export const comments = pgTable(
     fromName: text('from_name').notNull(),
     fromUserId: text('from_user_id'),
     authorKind: text('author_kind').$type<ActorKind>(),
+    routing: jsonb('routing').$type<import('../../shared/commentInbox.ts').Routing>(),
     inbox: jsonb('inbox').$type<import('../../shared/commentInbox.ts').Assignment>(),
     editedAt: bigint('edited_at', { mode: 'number' }),
     text: text('text').notNull(),

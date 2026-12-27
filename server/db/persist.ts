@@ -1296,6 +1296,7 @@ async function writeComment(c: ElementComment): Promise<void> {
     text: c.text,
     at: c.at,
     forAgent: c.forAgent ?? false,
+    routing: c.routing ?? null,
     inbox: c.inbox ?? null,
     targetAgent: c.targetAgent ?? null,
     claimedBy: c.claimedBy ?? null,
@@ -1324,6 +1325,7 @@ async function writeComment(c: ElementComment): Promise<void> {
         x: row.x,
         y: row.y,
         /* a request handed back to the person is no longer the agent's */
+        routing: row.routing,
         inbox: row.inbox,
         forAgent: row.forAgent,
         claimedBy: row.claimedBy,
@@ -1357,6 +1359,7 @@ function commentOf(row: typeof t.comments.$inferSelect): ElementComment {
     ...(row.fromUserId != null ? { fromUserId: row.fromUserId } : {}),
     text: row.text,
     at: row.at,
+    ...(row.routing ? { routing: row.routing } : {}),
     ...(row.inbox ? { inbox: row.inbox } : {}),
     ...(row.forAgent ? { forAgent: true } : {}),
     ...(row.authorKind ? { authorKind: row.authorKind } : {}),
@@ -1382,12 +1385,20 @@ export async function readComments(canvasId: string): Promise<ElementComment[]> 
     .where(eq(c.canvasId, canvasId))
     .orderBy(desc(c.at))
     .limit(COMMENTS_KEPT)
-  const open = and(eq(c.canvasId, canvasId), isNotNull(c.inbox), isNull(c.resolvedAt))
+  const open = and(
+    eq(c.canvasId, canvasId),
+    or(isNotNull(c.inbox), sql`${c.routing}->>'kind' in ('MCP','Claude','Codex')`),
+    isNull(c.resolvedAt),
+  )
+  const answers = db
+    .select({ id: sql<string>`${c.inbox}->>'replyId'` })
+    .from(c)
+    .where(open)
   const roots = db.select({ id: c.parentId }).from(c).where(open)
   const rows = await db
     .select()
     .from(c)
-    .where(and(eq(c.canvasId, canvasId), or(inArray(c.id, recent), open, inArray(c.id, roots))))
+    .where(and(eq(c.canvasId, canvasId), or(inArray(c.id, recent), open, inArray(c.id, roots), inArray(c.id, answers))))
     .orderBy(desc(c.at))
   return rows.map(commentOf)
 }
