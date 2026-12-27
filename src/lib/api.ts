@@ -1155,10 +1155,15 @@ export const api = {
   deleteFrame: (frameId: string, expectedUpdatedAt?: number) =>
     req('/api/frames/' + frameId, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt, actor: actor() }) }),
   /* a frame's status: one of its canvas's frame statuses (shared/frameStatuses.ts) */
-  setFrameStatus: (frameId: string, statusId: string, expectedUpdatedAt: number) =>
+  approvalSnapshot: (id: string) =>
+    req<{
+      updatedAt: number
+      snapshot: (Pick<Frame, 'html' | 'width' | 'height'> & { approvedBy: string; approvedAt: number }) | null
+    }>(`/api/frames/${id}/approval`),
+  setFrameStatus: (frameId: string, statusId: string, expectedUpdatedAt: number, reviewRevision?: string) =>
     req<Frame>(`/api/frames/${frameId}/approval`, {
       method: 'PUT',
-      body: JSON.stringify({ statusId, expectedUpdatedAt }),
+      body: JSON.stringify({ statusId, expectedUpdatedAt, reviewRevision }),
     }),
   canvasFrameStatuses: (canvasId: string) =>
     req<{ statuses: FrameStatus[] }>(`/api/canvases/${canvasId}/frame-statuses`),

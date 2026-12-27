@@ -15,9 +15,10 @@ import { Tooltip } from './ui/tooltip'
  *  once, and each layout draws that list its own way: the pills in a wide
  *  window, the ••• menu in a narrow one, the sheet on a phone. */
 export interface CanvasAction {
-  id: 'import' | 'export' | 'share' | 'present'
+  id: 'review' | 'import' | 'export' | 'share' | 'present'
   Icon: ComponentType<IconProps>
   label: string
+  count?: number
   /** the bar button's longer description, on hover */
   title?: string
   disabled?: boolean
@@ -26,10 +27,16 @@ export interface CanvasAction {
 
 /** A wide window: files in one pill, sharing and Play in the next. */
 export function CanvasActionPills({ actions }: { actions: CanvasAction[] }) {
+  const review = actions.find(({ id }) => id === 'review')
   const files = actions.filter(({ id }) => id === 'import' || id === 'export')
   const showing = actions.filter(({ id }) => id === 'share' || id === 'present')
   return (
     <>
+      {review && (
+        <BarPill>
+          <PillButton action={review} />
+        </BarPill>
+      )}
       {files.length > 0 && (
         <BarPill>
           {files.map((action, i) => (
@@ -53,11 +60,12 @@ export function CanvasActionPills({ actions }: { actions: CanvasAction[] }) {
   )
 }
 
-function PillButton({ action: { Icon, label, title, run } }: { action: CanvasAction }) {
+function PillButton({ action: { Icon, label, count, title, run } }: { action: CanvasAction }) {
   return (
     <Button variant="bare" className={barPillBtn} onClick={run} title={title}>
       <Icon className="size-3.5" />
       {label}
+      {count !== undefined && <span className="rounded-tag bg-paper-deep px-1.5 text-caption">{count}</span>}
     </Button>
   )
 }
@@ -100,10 +108,10 @@ export function CanvasActionsMenu({ actions, docked }: { actions: CanvasAction[]
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent side="bottom" align="end" width="sm">
-        {actions.map(({ id, Icon, label, disabled, run }) => (
+        {actions.map(({ id, Icon, label, count, disabled, run }) => (
           <DropdownMenuItem key={id} disabled={disabled} onSelect={run}>
             <Icon size="rail" />
-            {label}
+            {label} {count}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -156,9 +164,9 @@ export function CanvasActionsSheet({
           <Button variant="ghost" className={sheetRow} onClick={closeThen(onOpenLayers)}>
             <LayersIcon /> {t('canvas.layers')}
           </Button>
-          {actions.map(({ id, Icon, label, disabled, run }) => (
+          {actions.map(({ id, Icon, label, count, disabled, run }) => (
             <Button key={id} variant="ghost" className={sheetRow} disabled={disabled} onClick={closeThen(run)}>
-              <Icon /> {label}
+              <Icon /> {label} {count}
             </Button>
           ))}
           {/* the phone's tool strip has no room for the Edit / Prototype

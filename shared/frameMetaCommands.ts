@@ -1,3 +1,5 @@
+import { composeFrameHtml } from './frameCompose.ts'
+import { reviewRevision } from './reviewRevision.ts'
 import {
   DEFAULT_FRAME_STATUSES,
   findFrameStatus,
@@ -70,6 +72,7 @@ export type FrameMetaCommand =
   /** a person's sign-off (`ready`) or its withdrawal; `by` is the name it is written under */
   | {
       type: 'set-approval'
+      reviewRevision?: string
       frameId: string
       ready: boolean
       statuses?: FrameStatus[]
@@ -301,6 +304,11 @@ function approve(
 function setApproval(store: FrameMetaCommandStore, command: Of<'set-approval'>, now: () => number): FrameMetaOutcome {
   const before = current(store, command.frameId, command.ifUpdatedAt)
   if ('ok' in before) return before
+  if (command.reviewRevision !== undefined) {
+    const { tokens, themes } = store.supplies()
+    const html = composeFrameHtml(store.frameHtml(before.id) ?? '', { components: store.components(), tokens, themes })
+    if (reviewRevision(html) !== command.reviewRevision) return { ok: false, conflict: before }
+  }
   return approve(store, before, command, command.user, command.by, undefined, now)
 }
 

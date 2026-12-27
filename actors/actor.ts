@@ -1315,6 +1315,7 @@ export type DryRunFrameMetaCommand =
   | { type: 'restack-frames'; frames: { id: string; z: number }[]; by: string }
   | {
       type: 'set-approval'
+      reviewRevision?: string
       frameId: string
       ready: boolean
       statuses?: DryStatus[]

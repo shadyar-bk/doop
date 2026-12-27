@@ -1,3 +1,4 @@
+import { composedHtml } from '../frameCompose.ts'
 import { frameStatusesOf } from '../workspaces.ts'
 import type { FrameMap } from '../../shared/frameMap.ts'
 import type { PreparedHtml } from '../../shared/framePipeline.ts'
@@ -25,7 +26,7 @@ import { frameMeta, loadedHtmlLength, unloadHtml } from '../frameHtml.ts'
 import { WORKER_THRESHOLD } from '../frameThread.ts'
 import { keepFrameMap } from '../frameMaps.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
-import { broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
+import { stored, broadcast, emitEvent, logActivity, resolveActor, touch } from './effects.ts'
 import { priorState, planHtmlChange, noteHtmlChange, startFrameHistory, forgetFrameHistory } from './versions.ts'
 import { recordFrameWork, type FrameWork } from './tasks.ts'
 import {
@@ -303,6 +304,18 @@ export const setFrameStatus = atomic(function setFrameStatus(
         at: Math.max(Date.now(), current.updatedAt + 1),
         frameUpdatedAt: current.updatedAt,
       })
+  if (approval && isSignOff(status.category)) {
+    stored.saveFrameVersion({
+      approval: true,
+      frameId,
+      canvasId: current.canvasId,
+      width: current.width,
+      height: current.height,
+      html: composedHtml(current.canvasId, current.html),
+      savedAt: approval.approvedAt,
+      savedBy: approval.approvedBy,
+    })
+  }
   const frame = store.updateFrame(
     frameId,
     { approval },

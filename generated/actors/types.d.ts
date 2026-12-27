@@ -714,6 +714,7 @@ type DryRunFrameMetaCommand =
       }
     | {
           type: "set-approval"
+          reviewRevision?: string
           frameId: string
           ready: boolean
           statuses?: DryStatus[]

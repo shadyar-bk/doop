@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import {
+  approvalCategory,
   FRAME_STATUS_CATEGORIES,
   frameStatusOf,
   isReopened,
@@ -8,10 +9,11 @@ import {
   type FrameStatus,
   type FrameStatusCategory,
 } from '../../shared/frameStatuses'
-import { setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
+import { OpenReview, setFramesStatus, useFrameStatuses } from '../lib/frameApproval'
 import { canApproveOpenCanvas, useStore } from '../lib/store'
 import { getLocale, useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { useFrameSaves } from '../lib/frameSaves'
+import { Pressable } from './ui/pressable'
 import { Badge } from './ui/badge'
 import { Dot } from './ui/dot'
 import { ClockIcon } from './ui/icons'
@@ -60,11 +62,12 @@ export function StatusDot({ status }: { status: FrameStatus }) {
 export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; compact?: boolean }) {
   const t = useT()
   const statuses = useFrameStatuses()
+  const open = useContext(OpenReview)
   if (!frame.approval) return null
   const status = frameStatusOf(frame.approval, statuses)
   const reopened = isReopened(frame.approval)
   const label = reopened ? t('stage.changedSinceApproval') : status.name
-  return (
+  const badge = (
     <Badge
       tone={reopened ? 'banned' : 'outline'}
       className="shrink-0"
@@ -75,6 +78,23 @@ export function FrameApprovalBadge({ frame, compact = false }: { frame: Frame; c
       {reopened ? <ClockIcon className="size-3" aria-hidden /> : <StatusDot status={status} />}
       {!compact && label}
     </Badge>
+  )
+  if (compact || !open || approvalCategory(frame.approval) === 'draft') return badge
+  return (
+    <Pressable
+      layout="inline"
+      focus="ring"
+      className="shrink-0"
+      aria-label={`Review ${frame.name}`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        open(frame.id)
+      }}
+    >
+      {badge}
+    </Pressable>
   )
 }
 

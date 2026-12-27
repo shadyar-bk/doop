@@ -153,6 +153,7 @@ export function dryRunOf(command: CanvasWrite, before: Known): DryRunCommand | u
       return {
         type: 'set-approval',
         frameId: command.frameId,
+        ...(command.reviewRevision !== undefined ? { reviewRevision: command.reviewRevision } : {}),
         ready: before.target ? isSignOff(before.target.category) : 'ready' in command && command.ready,
         ...(before.target ? { targetId: before.target.id, statuses: before.statuses } : {}),
         user: command.user,

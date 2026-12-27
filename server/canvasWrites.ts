@@ -1,3 +1,5 @@
+import { reviewRevision } from '../shared/reviewRevision.ts'
+import { composedHtml } from './frameCompose.ts'
 import { pendingPropertyCommit } from './propertyCommit.ts'
 import { env } from './env.ts'
 import { writeServerProperty } from './serverPropertyEdit.ts'
@@ -182,6 +184,7 @@ export type RestackFramesCommand = {
  *  withdrawal, or any other status of the canvas's workspace. */
 export type SetApprovalCommand = ({ status: FrameStatus } | { ready: boolean }) & {
   type: 'set-approval'
+  reviewRevision?: string
   frameId: string
   user: { id: string; name: string }
   /** the version the person reviewed: signed off only while the frame is still at it */
@@ -867,6 +870,7 @@ export function runCanvasWrite<const C extends CanvasWrite>(
 /** The commands about what a frame's document says: each lands after the ones that came before it, also while one
  *  of those is on a worker. Deleting the frame, or its place on the canvas, waits for nobody. */
 const WRITES_HTML: ReadonlySet<CanvasWrite['type']> = new Set([
+  'set-approval',
   'write-frame',
   'edit-frame-html',
   'append-frame-html',
@@ -976,6 +980,15 @@ function checkCommand(canvasId: string, command: CanvasWrite) {
   const frame = store.getFrame(command.frameId)
   if (!frame) return
   if (frame.canvasId !== canvasId) throw new CanvasMismatchError(canvasId, command.frameId)
+  if (
+    command.type === 'set-approval' &&
+    command.reviewRevision !== undefined &&
+    (('status' in command &&
+      !actions.frameStatusesFor(canvasId).some((s) => s.id === command.status.id && s.category === 'approved')) ||
+      actions.isFrameStreaming(frame.id) ||
+      reviewRevision(composedHtml(canvasId, frame.html)) !== command.reviewRevision)
+  )
+    throw new FrameVersionConflict(frame)
   if ('ifUpdatedAt' in command && command.ifUpdatedAt !== undefined && frame.updatedAt !== command.ifUpdatedAt)
     throw new FrameVersionConflict(frame)
 }
