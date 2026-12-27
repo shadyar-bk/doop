@@ -379,18 +379,26 @@ export function CommentPin({
 
 export function CommentComposer({
   onSubmit,
+  onDraft,
+  busy,
   onCancel,
   initialText = '',
   placeholder,
 }: {
   /** `mentions`: the people picked from the @ list (server/canvasPeople.ts) */
   onSubmit: (text: string, mentions: string[]) => void
+  onDraft?: (text: string) => void
+  busy?: boolean
   onCancel: () => void
   initialText?: string
   placeholder?: string
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
+  const remember = useEffectEvent((value: string) => onDraft?.(value))
+  useLayoutEffect(() => {
+    if (text !== initialText) remember(text)
+  }, [text, initialText])
   const taRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => taRef.current?.focus(), [])
   /* Keyboard activation and links open a thread without an outside press.
@@ -404,7 +412,7 @@ export function CommentComposer({
     [],
   )
   const mentions = useMentionPicker({ value: text, onChange: setText, fieldRef: taRef })
-  const send = () => text.trim() && !conflict && onSubmit(text, mentions.picked(text))
+  const send = () => text.trim() && !busy && !conflict && onSubmit(text, mentions.picked(text))
   const canvasId = useStore((s) => s.canvas?.id)
   const skillMenu = useSkillMenu({ from: canvasId ? { canvasId } : undefined, text, setText, inputRef: taRef })
   /* @mention a resident agent to route the comment to it; without one the
@@ -419,6 +427,7 @@ export function CommentComposer({
         {skillMenu.menu}
         <Textarea
           ref={taRef}
+          readOnly={busy}
           variant="bare"
           className="min-h-[58px] desktop:text-body"
           value={text}
@@ -480,7 +489,7 @@ export function CommentComposer({
           variant="solid"
           size="pill"
           className="px-3.5 py-[5px] text-label/4"
-          disabled={!text.trim() || conflict}
+          disabled={busy || !text.trim() || conflict}
           onClick={send}
         >
           {t('stage.post')}

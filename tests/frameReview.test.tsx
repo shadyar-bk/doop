@@ -250,6 +250,8 @@ it('compares a still-approved design on demand and keeps a later review open aft
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Manual')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Sam')
   expect(document.querySelector('[role="dialog"] button[data-status], [role="dialog"] button [data-status]')).toBeNull()
+  await act(async () => useStore.getState().removeFrame('manual'))
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Parts')
   await click('Canvas')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Review Signed"]')!.click())
   expect(snapshot).toHaveBeenLastCalledWith('signed')
@@ -306,4 +308,85 @@ it('shows the element thread and replies without including other frames or chang
   expect(document.body.textContent).not.toContain('Unrelated request')
   expect(button('Reply')).toBeDefined()
   expect(save).not.toHaveBeenCalled()
+})
+
+it('aligns unchanged anonymous siblings and treats a renamed link as copy', () => {
+  const old = design('<p>A</p><p>B</p>')
+  for (const next of [
+    design('<p>X</p>' + old.html),
+    design(old.html + '<p>X</p>'),
+    design('<p>A</p><p>X</p><p>B</p>'),
+  ]) {
+    for (const [a, b] of [
+      [old, next],
+      [next, old],
+    ] as const) {
+      const changes = reviewGroups(a, b)
+      expect(changes).toHaveLength(1)
+      expect(changes[0]?.values).toBeUndefined()
+    }
+  }
+  expect(reviewGroups(design('<a href="/a">See</a>'), design('<a href="/a">More</a>')).map((g) => g.label)).toEqual([
+    'Text changed',
+  ])
+  expect(reviewGroups(old, design('<p data-doop-id="ab1234">A</p><p>B</p>'))[0]?.label).toBe('Same saved design')
+})
+
+it('keeps the reviewed change across frame visits and annotation stamps, including a failed approval', async () => {
+  const { save, close } = await open()
+  const second = { ...frame, id: 'second', name: 'Another' }
+  await act(async () => useStore.setState((s) => ({ canvas: { ...s.canvas!, frames: [frame, second] } })))
+  const visit = async (id: string) =>
+    act(async () =>
+      root!.render(
+        <FrameReview id={id} queue={['f', 'second']} readOnly={false} onSelect={() => {}} onClose={close} />,
+      ),
+    )
+  await click('Review changes')
+  save.mockRejectedValueOnce(new Error('offline'))
+  await click('Approve frame')
+  await click('Next')
+  expect(document.body.textContent).toContain('Approval failed')
+  await visit('second')
+  expect(document.body.textContent).not.toContain('Approval failed')
+  expect(document.body.textContent).toContain('0 viewed')
+  await visit('f')
+  expect(document.body.textContent).toContain('Change 2 of 3')
+  expect(document.body.textContent).toContain('Approval failed')
+  vi.mocked(api.approvalSnapshot).mockResolvedValue({
+    updatedAt: 11,
+    snapshot: { ...navigation('Old'), approvedBy: 'Sam', approvedAt: 6 },
+  })
+  await act(async () =>
+    useStore
+      .getState()
+      .patchFrameLocal('f', { updatedAt: 11, html: frame.html.replace('<button', '<button data-doop-id="ab1234"') }),
+  )
+  expect(document.body.textContent).toContain('Change 2 of 3')
+  await click('All changes')
+  expect(document.body.textContent).toContain('2 viewed')
+})
+
+it('restores failed drafts only at the original occurrence', async () => {
+  await open()
+  vi.spyOn(window, 'fetch').mockImplementation(async () => Response.json([]))
+  const post = vi.spyOn(api, 'addComment').mockRejectedValueOnce(new Error('offline'))
+  await click('Review changes')
+  await click('Comment')
+  const field = document.querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Unsaved note')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+  })
+  expect(post).toHaveBeenCalledOnce()
+  const move = async (name: string) =>
+    act(async () => document.querySelector<HTMLButtonElement>('[aria-label="' + name + ' occurrence"]')!.click())
+  await move('Next')
+  expect(document.querySelector('textarea')).toBeNull()
+  await move('Previous')
+  expect(document.querySelector('textarea')?.value).toBe('Unsaved note')
+  expect(document.body.textContent).toContain('Couldn’t send')
 })
