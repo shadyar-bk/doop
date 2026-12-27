@@ -291,6 +291,13 @@ describe('fit_to_content around the measure', () => {
     expect(frame.height).toBe(300)
   })
 
+  it('keeps approval when content fitting leaves both dimensions unchanged', async () => {
+    const frame = frameWith(doc(block(300)))
+    actions.setFrameApproval(frame.id, true, { id: OWNER, name: 'Fit Owner' })
+    const signed = frame.approval
+    expect((await fit(frame)).isError).toBeFalsy()
+    expect(store.getFrame(frame.id)).toMatchObject({ height: 300, approval: signed })
+  })
   it('withdraws sign-off like any resize', async () => {
     const frame = frameWith(doc(block(500)))
     actions.setFrameApproval(frame.id, true, { id: OWNER, name: 'Fit Owner' })

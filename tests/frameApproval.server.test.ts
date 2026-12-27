@@ -276,12 +276,69 @@ it('renews the pinned comparison in place and refuses later edits, drafts and st
   expect((await (await owner.get('/api/frames/' + frame.id + '/approval')).json()).snapshot.html).toBe(frame.html)
 })
 
+it.each(['width', 'height'] as const)(
+  'preserves the pin and keeps review open after a %s round trip without history',
+  async (axis) => {
+    const { frame } = await create()
+    const approved = await approve(frame)
+    const path = '/api/frames/' + frame.id
+    const history = async () => (await owner.get(path + '/versions')).json()
+    const prior = await history()
+    for (const amount of [0, 1, 0]) {
+      expect((await owner.patch(path, { [axis]: frame[axis] + amount })).ok).toBe(true)
+      const saved = await read(frame)
+      expect(saved[axis]).toBe(frame[axis] + amount)
+      if (amount === 1) expect(saved.approval?.reopened).toBe(true)
+      expect(await history()).toEqual(prior)
+    }
+    const restored = await read(frame)
+    expect(restored.approval?.reopened).toBe(true)
+    expect((await (await owner.get(path + '/approval')).json()).snapshot).toMatchObject({
+      approvedAt: approved.approval!.approvedAt,
+      html: restored.html,
+      width: restored.width,
+      height: restored.height,
+    })
+  },
+)
+
+it('keeps inherited token and theme edits separate from a direct frame edit', async () => {
+  const { canvas } = await create()
+  const path = '/api/canvases/' + canvas.id
+  expect(
+    (
+      await owner.post(path + '/tokens', {
+        tokens: [{ name: '--ink', type: 'color', value: '#fff', themes: { dark: '#111' } }],
+      })
+    ).ok,
+  ).toBe(true)
+  const frame = await (
+    await owner.post(path + '/frames', {
+      name: 'Test',
+      html: '<html data-doop-theme="dark"><body style="color:var(--ink)">Hello</body></html>',
+    })
+  ).json()
+  const approved = await approve(frame)
+  const pin = async () => (await (await owner.get('/api/frames/' + frame.id + '/approval')).json()).snapshot
+  const baseline = await pin()
+  expect(baseline.html).toContain('#111')
+  expect((await owner.put(path + '/tokens/--ink', { themes: { dark: '#222' } })).ok).toBe(true)
+  expect((await read(frame)).approval).toEqual(approved.approval)
+  expect(
+    (await owner.put(path + '/token-themes', { themes: ['night'], renames: [{ from: 'dark', to: 'night' }] })).ok,
+  ).toBe(true)
+  const current = await read(frame)
+  expect(current.approval).toEqual(approved.approval)
+  expect(current.html).toContain('night')
+  expect(await pin()).toEqual(baseline)
+})
 it('persists current approvals and stale approvals through a server restart', async () => {
   const { frame } = await create()
   const { frame: stale } = await create()
   const approved = await approve(frame)
   await approve(stale)
-  await owner.patch(`/api/frames/${stale.id}`, { height: 900 })
+  await owner.patch(`/api/frames/${stale.id}`, { height: stale.height + 1 })
+  await owner.patch(`/api/frames/${stale.id}`, { height: stale.height })
   const dataDir = server.dataDir
   await agent.close()
   await server.stop({ keepData: true })
@@ -290,4 +347,9 @@ it('persists current approvals and stale approvals through a server restart', as
   await owner.post('/api/auth/sign-in/email', { email: 'approval@test.dev', password: 'password12345' })
   expect((await read(frame)).approval).toEqual(approved.approval)
   expect((await read(stale)).approval?.status).toBe('needs_review')
+  expect((await (await owner.get('/api/frames/' + stale.id + '/approval')).json()).snapshot).toMatchObject({
+    html: stale.html,
+    width: stale.width,
+    height: stale.height,
+  })
 }, 60_000)

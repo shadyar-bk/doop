@@ -1030,7 +1030,9 @@ export function CanvasPage({
           onExpandedChange={setGuestSheetExpanded}
         />
       )}
-      {isPhone && (
+      {/* A desktop panel can become a modal sheet on resize. Keep keyboard focus
+          in Guided Review until it closes, then restore the panel. */}
+      {isPhone && !reviewSession && (
         <>
           <Sheet open={showMobileLayers && !uiHidden} onOpenChange={showLayersSheet}>
             <SheetContent

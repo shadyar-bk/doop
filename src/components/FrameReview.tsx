@@ -9,7 +9,7 @@ import { useComposedFrame } from '../lib/frameCompose'
 import { useFrameSaves } from '../lib/frameSaves'
 import {
   position,
-  visibleTarget,
+  visibleBounds,
   highlighted,
   renderedChanges,
   reviewGroups,
@@ -215,8 +215,9 @@ function SavedReview({
         Loading comparison…
       </p>
     )
-  const step = groups.length === 1 ? 0 : selected !== undefined && groups[selected] ? selected : -1
+  const step = groups.length <= 1 ? 0 : selected !== undefined && groups[selected] ? selected : -1
   const group = groups[step]
+  const summary = groups.length === 0
   const go = (i: number) => {
     update((p) => ({ ...p, selected: i, viewed: i < 0 ? p.viewed : new Set(p.viewed).add(i) }))
   }
@@ -270,7 +271,7 @@ function SavedReview({
             {group && groups.length > 1 && step < groups.length - 1 && (
               <Button onClick={() => go(-1)}>All changes</Button>
             )}
-            {group ? (
+            {group || summary ? (
               <Button
                 variant="primary"
                 onClick={() => (step + 1 < groups.length ? go(step + 1) : groups.length > 1 ? go(-1) : onClose())}
@@ -303,16 +304,29 @@ function SavedReview({
         wipe={wipe}
         frame={frame}
       >
-        {group ? (
+        {summary ? (
+          <div className="p-3" role="status">
+            <strong>{previous ? 'No design changes since approval' : 'Review the saved frame'}</strong>
+            <p>
+              {previous
+                ? signed
+                  ? 'The saved design matches the approval copy.'
+                  : 'The saved design matches the approval copy. This frame is still awaiting review.'
+                : 'No exact approval copy is available. Check the entire saved frame.'}
+            </p>
+          </div>
+        ) : group ? (
           <>
             <div className="flex items-center justify-between gap-2 p-3">
               <strong className="truncate">
                 {group.label}
                 {group.links > 1 && ' · ' + group.links + ' links'}
               </strong>
-              <span className="shrink-0 text-label text-ink-soft">
-                Change {step + 1} of {groups.length}
-              </span>
+              {(!group.locate || groups.length > 1) && (
+                <span className="shrink-0 text-label text-ink-soft">
+                  Change {step + 1} of {groups.length}
+                </span>
+              )}
             </div>
             <div className="max-h-[15dvh] overflow-auto border-t border-line">
               {group.values ? (
@@ -401,7 +415,7 @@ function Destinations({
 }
 
 type Anchor = {
-  visible: boolean
+  bounds: ReturnType<typeof visibleBounds>
   selector: string
   elementId?: string
   snippet: string
@@ -420,13 +434,14 @@ function resolveAnchor(doc?: Document, selector?: string): Anchor | undefined {
     path.unshift(node.localName + ':nth-of-type(' + n + ')')
   }
   const r = el.getBoundingClientRect()
+  const bounds = visibleBounds(el)
   return {
-    visible: visibleTarget(el),
+    bounds,
     selector: path.join(' > '),
     elementId: el.getAttribute(DOOP_ATTR.id) ?? undefined,
     snippet: el.outerHTML.slice(0, 400),
-    x: r.x + r.width / 2,
-    y: r.y + r.height / 2,
+    x: bounds ? (bounds.left + bounds.right) / 2 : r.x + r.width / 2,
+    y: bounds ? (bounds.top + bounds.bottom) / 2 : r.y + r.height / 2,
     elementOrigin: { x: r.x, y: r.y },
   }
 }
@@ -461,7 +476,8 @@ function Comparison({
   const [documents, setDocuments] = useState<{ old?: Document; now?: Document }>({})
   const [found, setFound] = useState<Located[]>()
   const { progress, update } = useContext(VisitContext)!
-  const which = progress.occurrences?.[step] ?? 0
+  const count = found?.length ?? Math.max(group?.after.length ?? 0, group?.before.length ?? 0)
+  const which = Math.min(progress.occurrences?.[step] ?? 0, Math.max(0, count - 1))
   const setWhich = (index: number) => update((p) => ({ ...p, occurrences: { ...p.occurrences, [step]: index } }))
   const drag = useRef<{ x: number; y: number } | null>(null)
   useLayoutEffect(() => {
@@ -472,6 +488,30 @@ function Comparison({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
+  // Explicit text and link targets can move after the first layout too.
+  useEffect(() => {
+    let pending = 0
+    const refresh = () => {
+      if (pending) return
+      pending = requestAnimationFrame(() => {
+        pending = 0
+        scans.clear()
+        setDocuments((d) => ({ ...d }))
+      })
+    }
+    const docs = [documents.old, documents.now].filter((doc): doc is Document => !!doc)
+    for (const doc of docs) {
+      doc.fonts?.addEventListener('loadingdone', refresh)
+      doc.addEventListener('load', refresh, true)
+    }
+    return () => {
+      cancelAnimationFrame(pending)
+      for (const doc of docs) {
+        doc.fonts?.removeEventListener('loadingdone', refresh)
+        doc.removeEventListener('load', refresh, true)
+      }
+    }
+  }, [documents.old, documents.now, scans])
   const locate = previous && group?.locate
   useEffect(() => {
     const { old, now } = documents
@@ -486,7 +526,7 @@ function Comparison({
           after: c.after && position(c.after),
           reason: c.reason,
         }))
-        scans.set(locate, changes)
+        if (changes.length) scans.set(locate, changes)
       }
       setFound(changes)
     })
@@ -509,7 +549,7 @@ function Comparison({
     () => resolveAnchor(documents.old, hit?.before ?? group?.before[which]),
     [documents, hit, group, which],
   )
-  const focus = target?.visible ? target : original?.visible ? original : undefined
+  const focus = target?.bounds ? target : original?.bounds ? original : undefined
   const fit = Math.min(1, w / width, h / height)
   const scale = zoom === 'fit' ? fit : (zoom ?? (focus ? Math.min(1.35, Math.max(0.8, w / width)) : fit))
   const reset = (v?: 'fit') => {
@@ -518,7 +558,7 @@ function Comparison({
   }
   function screen(design: ReviewDesign, old: boolean) {
     const candidate = old ? original : target
-    const point = candidate?.visible ? candidate : undefined
+    const point = candidate?.bounds ? candidate : undefined
     const center = wipe ? focus : (point ?? focus)
     const offset = (length: number, space: number, center: number, shift: number) => {
       const edge = space - length * scale
@@ -576,16 +616,16 @@ function Comparison({
               setDocuments((d) => ({ ...d, [old ? 'old' : 'now']: doc }))
             }}
           />
-          {point && (
+          {point?.bounds && (
             <div
               aria-hidden="true"
               data-review-focus
               className="pointer-events-none absolute rounded-control"
               style={{
-                left: x + point.elementOrigin.x * scale - 3,
-                top: y + point.elementOrigin.y * scale - 3,
-                width: Math.max(8, (point.x - point.elementOrigin.x) * 2 * scale + 6),
-                height: Math.max(8, (point.y - point.elementOrigin.y) * 2 * scale + 6),
+                left: x + point.bounds.left * scale - 3,
+                top: y + point.bounds.top * scale - 3,
+                width: Math.max(8, (point.x - point.bounds.left) * 2 * scale + 6),
+                height: Math.max(8, (point.y - point.bounds.top) * 2 * scale + 6),
                 border: '2px solid ' + (old ? '#f58a43' : '#0177d3'),
                 boxShadow: '0 0 0 1px #fff9',
               }}
@@ -595,7 +635,6 @@ function Comparison({
       </div>
     )
   }
-  const count = found?.length ?? Math.max(group?.after.length ?? 0, group?.before.length ?? 0)
   return (
     <>
       <div
@@ -709,7 +748,7 @@ function Comparison({
       </div>
       <section className="mx-auto w-full max-w-3xl rounded-pill bg-surface shadow-float">
         {children}
-        {group ? (
+        {group || step === 0 ? (
           <ReviewComments slot={step + '-' + which} key={which} frame={frame} target={target} navigation={navigation} />
         ) : (
           <div className="flex border-t border-line p-3">{navigation}</div>

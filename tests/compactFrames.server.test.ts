@@ -552,7 +552,15 @@ describe('compact storage', () => {
       [{ outline_at: version, html_length: source.length }],
       [{ component_id: badgeId, placed: 2 }],
     ])
-    expect(saved.versions.filter((v) => v.frameId === frame.id)).toEqual([{ frameId: frame.id, html: source }])
+    // The physical table holds both the composed approval and compact undo history.
+    const rows = saved.versions.filter((v) => v.frameId === frame.id)
+    expect(rows).toHaveLength(2)
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { frameId: frame.id, html: source },
+        { frameId: frame.id, html: before.html },
+      ]),
+    )
     // Before a canvas read can warm the rest of the page, only this
     // frame should be resident. Old and New have the same length.
     expect(await json(send(command))).toEqual({ kind: 'repeated', version, changed: true })
@@ -570,7 +578,7 @@ describe('compact storage', () => {
       targetRequestId: command.requestId,
     }
     expect(await json(send(undo))).toMatchObject({ kind: 'committed', changed: true })
-    expect((await framesOf()).get(frame.id)!.html).toBe(before.html)
+    expect((await framesOf()).get(frame.id)).toMatchObject({ html: before.html, approval: { status: 'needs_review' } })
     expect((await cold()).frames.get(frame.id)!.html).toBe(source)
     // An already committed request remains idempotent after undo, with nothing in memory.
     expect(await json(send(command))).toMatchObject({ kind: 'repeated', version })
