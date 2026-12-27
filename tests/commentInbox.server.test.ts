@@ -406,3 +406,30 @@ it('refuses competing destinations in either order on both transports', async ()
   }
   expect((await owner.post('/api/comments/' + comment_id + '/replies', { text: '@Doop alone' })).status).toBe(403)
 })
+
+it.each(["text <> 'reject me'", "(inbox->>'state') is distinct from 'answered'"])(
+  'rolls back both rows when %s fails',
+  async (constraint) => {
+    const { attempt, handle, comment_id } = await claimPin()
+    const answer = (reply = 'reject me') => call(handle, 'answer', { ...attempt, reply })
+    await server.settleWrites()
+    await server.sql('alter table comments add constraint fail_answer check (' + constraint + ') not valid')
+    const rows = () =>
+      server.sql(
+        `select text,inbox->>'state' as state from comments where id='${comment_id}' or parent_id='${comment_id}'`,
+      )
+    try {
+      expect((await answer()).error).toBeTruthy()
+      expect(await rows()).toEqual([{ text: '@Codex change', state: 'claimed' }])
+    } finally {
+      await server.sql('alter table comments drop constraint fail_answer')
+    }
+    const result = await answer()
+    expect(result.answered).toBe(true)
+    await server.settleWrites()
+    await server.dropIdle(canvas)
+    expect(await answer()).toEqual(result)
+    expect((await answer('Correction')).error).toBeTruthy()
+    expect(await rows()).toHaveLength(2)
+  },
+)
