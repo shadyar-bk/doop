@@ -1,4 +1,4 @@
-import { inboxMention } from '../../shared/commentInbox'
+import { destination } from '../../shared/commentInbox'
 import { CommentInbox } from './CommentInbox'
 import { authClient } from '../lib/auth'
 import { useMemo, useRef, useState } from 'react'
@@ -229,7 +229,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
       </ContextMenu>
       {!resolved &&
         [root, ...thread.replies].map((c) =>
-          c.authorKind === 'user' && !c.resolvedAt && !c.forAgent && inboxMention(c.text) ? (
+          c.authorKind === 'user' && !c.resolvedAt && !c.forAgent && destination(c) ? (
             <div className="pl-[28px]" key={c.id + (c.inbox?.generation ?? c.text)}>
               {c.parentId && <p className="truncate text-caption">{c.text}</p>}
               <CommentInbox comment={c} canAssign={canAssign && userId === c.fromUserId} />

@@ -1,4 +1,6 @@
-import { hasInboxLead, inboxMention } from '../../shared/commentInbox'
+import { resolvePersonMentions } from '../../shared/personMentions'
+import { useMentionPeople } from '../hooks/use-mention-people'
+import { destination, conflictingDestinations, hasInboxLead, inboxMention } from '../../shared/commentInbox'
 import { CommentInbox } from './CommentInbox'
 import {
   useContext,
@@ -420,7 +422,8 @@ export function CommentComposer({
   const roster = useRoster()
   const canAskAgents = useStore(canEditOpenCanvas)
   const mentioned = useAgentMention(text, mentions.picked(text))
-  const conflict = hasInboxLead(text) && (!!mentioned || !inboxMention(text.trim()))
+  const roleText = resolvePersonMentions(text, useMentionPeople({ ask: false }), mentions.picked(text)).roleText.trim()
+  const conflict = conflictingDestinations(roleText, !!mentioned) || (hasInboxLead(roleText) && !inboxMention(roleText))
   return (
     <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
       <div className="relative">
@@ -454,7 +457,7 @@ export function CommentComposer({
       </div>
       {conflict ? (
         <p role="alert">{t('stage.inboxConflict')}</p>
-      ) : canAskAgents && inboxMention(text.trim()) ? (
+      ) : canAskAgents && inboxMention(roleText) ? (
         <p className="mb-1 text-caption text-ink-soft">{t('stage.inboxAfter')}</p>
       ) : (
         !mentioned &&
@@ -598,7 +601,7 @@ export function CommentThread({
                   )}
                 </div>
               )}
-              {!editing && c.authorKind === 'user' && !c.forAgent && !c.resolvedAt && inboxMention(c.text) && (
+              {!editing && c.authorKind === 'user' && !c.forAgent && !c.resolvedAt && destination(c) && (
                 <CommentInbox
                   key={c.inbox?.generation ?? c.text}
                   comment={c}

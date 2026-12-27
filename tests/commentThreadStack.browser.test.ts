@@ -78,6 +78,79 @@ describe.skipIf(!findBrowserPath())('comment thread stacking', { timeout: 30_000
     expect(errors).toEqual([])
   })
 
+  it('routes a live pin to only the selected chat among 100', async () => {
+    const note = { ...COMMENT, authorKind: 'user' as const, fromUserId: 'u', text: '@Codex Make compact' }
+    const choices = Array.from({ length: 100 }, (_, i) => ({
+      kind: 'Codex' as const,
+      label: 'Design ' + i,
+      id: 'agent' + i,
+    }))
+    const assigned: string[] = []
+    await page.setRequestInterception(true)
+    page.on('request', async (req) => {
+      const path = new URL(req.url()).pathname
+      if (!path.startsWith('/api/')) return void req.continue()
+      let response: unknown =
+        path === '/api/auth/get-session' ? { user: { id: 'u', name: 'Tester' }, session: { id: 's', userId: 'u' } } : []
+      if (path.endsWith('/inbox')) {
+        const id = JSON.parse(req.postData() ?? '{}').recipient
+        if (id) {
+          assigned.push(id)
+          await page.evaluate(
+            (note, r) =>
+              window.rulersHarness.comments([
+                { ...note, inbox: { state: 'claimed', recipient: r, generation: 'new' } },
+              ]),
+            note,
+            choices[87]!,
+          )
+          await page.waitForFunction(() =>
+            document.querySelector('[data-comment-popover]')?.textContent?.includes('Picked up'),
+          )
+        }
+        response = id
+          ? { ...note, inbox: { state: 'assigned', recipient: choices.find((r) => r.id === id), generation: 'new' } }
+          : { choices, version: 'v1' }
+      }
+      void req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(response) })
+    })
+    await seed(undefined, note)
+    await (await page.waitForSelector('[aria-label^="Tester:"]'))!.click()
+    const press = async (label: string) => {
+      await page.waitForFunction(
+        (t) => Array.from(document.querySelectorAll('[data-comment-popover] button')).some((b) => b.textContent === t),
+        {},
+        label,
+      )
+      const btn = await page.evaluateHandle(
+        (t) =>
+          Array.from(document.querySelectorAll<HTMLButtonElement>('[data-comment-popover] button')).find(
+            (b) => b.textContent === t,
+          )!,
+        label,
+      )
+      await btn.evaluate((b) => b.scrollIntoView({ block: 'center' }))
+      await page.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished),
+        ),
+      )
+      await btn.click()
+    }
+    await press('Choose chat')
+    await page.waitForSelector('[aria-label="Search chats"]')
+    await page.type('[aria-label="Search chats"]', 'Design 87')
+    await page.select('select[aria-label="Choose chat"]', 'agent87')
+    expect(assigned).toEqual([])
+    await press('Assign')
+    await page.waitForFunction(() => !document.querySelector('[data-comment-popover] select'))
+    expect(assigned).toEqual(['agent87'])
+    expect(await page.$eval('[data-comment-popover]', (el) => el.textContent)).toContain('Picked up')
+  })
+
   async function expectThreadOnTop() {
     const pin = await page.waitForSelector('[aria-label^="Tester:"]')
     await pin!.click()

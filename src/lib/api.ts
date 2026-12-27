@@ -1328,7 +1328,10 @@ export const api = {
   ) => req<ElementComment>(`/api/canvases/${canvasId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** `mentions`: the people picked from the @ list, for names several share */
   replyComment: (commentId: string, text: string, mentions: string[] = []) =>
-    req(`/api/comments/${commentId}/replies`, { method: 'POST', body: JSON.stringify({ text, mentions }) }),
+    req<ElementComment>(`/api/comments/${commentId}/replies`, {
+      method: 'POST',
+      body: JSON.stringify({ text, mentions }),
+    }),
   inboxChoices: (id: string) =>
     req<{ choices: import('../../shared/commentInbox').Recipient[]; version: string }>(`/api/comments/${id}/inbox`, {
       method: 'POST',

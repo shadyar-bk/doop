@@ -1,12 +1,28 @@
 import { useState } from 'react'
 import type { ElementComment } from '../../shared/types'
-import type { Recipient } from '../../shared/commentInbox'
+import { destination, type Recipient } from '../../shared/commentInbox'
 import { api } from '../lib/api'
 import { useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
 import { Input } from './ui/input'
 import { SelectField } from './ui/property-field'
 import { Button } from './ui/button'
+
+export function showSavedRequest(c: ElementComment, open = false) {
+  const state = useStore.getState()
+  if (!c.id || !destination(c) || c.forAgent || state.canvas?.id !== c.canvasId) return
+  const current = state.comments.find((row) => row.id === c.id)
+  if (!current) state.upsertComment(c)
+  if (
+    open &&
+    !state.openCommentThreadId &&
+    !current?.resolvedAt &&
+    !current?.editedAt &&
+    !current?.inbox &&
+    (!current || destination(current))
+  )
+    state.setOpenCommentThread(c.id)
+}
 
 function label(r: Recipient) {
   return `${r.kind} · ${r.label} · ${r.id.slice(0, 6)}`
@@ -39,7 +55,9 @@ export function CommentInbox({ comment, canAssign }: { comment: ElementComment; 
         setPreview(result)
       } else if (preview) {
         const updated = await api.assignComment(comment.id, preview.version, recipient)
-        if (useStore.getState().canvas?.id === updated.canvasId) useStore.getState().upsertComment(updated)
+        const state = useStore.getState()
+        if (state.canvas?.id === updated.canvasId && state.comments.find((c) => c.id === comment.id) === comment)
+          state.upsertComment(updated)
         setPreview(undefined)
       }
     } catch {
@@ -49,13 +67,20 @@ export function CommentInbox({ comment, canAssign }: { comment: ElementComment; 
       setBusy(false)
     }
   }
+  if (comment.routing?.lost) return <p role="alert">{t('stage.inboxLost')}</p>
+  const scope = comment.elementId
+    ? t('stage.inboxLayer') + ' ' + comment.elementId
+    : comment.frameId
+      ? t('stage.inboxFrame') + ' ' + comment.frameId
+      : t('stage.inboxCanvas')
   const choices = preview?.choices.filter((r) => label(r).toLowerCase().includes(query.trim().toLowerCase())) ?? []
   return (
     <div className="mt-1 space-y-1 text-caption text-ink-soft">
       <p role="status" className="break-words">
-        {status}
+        {status} · {scope}
         {inbox && ' · ' + label(inbox.recipient)}
       </p>
+      {comment.routing?.applied && <p>{t('stage.inboxApplied')}</p>}
       {canAssign && inbox?.state !== 'answered' && (
         <>
           {failed && <p role="alert">{t('stage.inboxError')}</p>}

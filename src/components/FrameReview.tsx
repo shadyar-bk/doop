@@ -1,3 +1,6 @@
+import { destination } from '../../shared/commentInbox'
+import { CommentInbox, showSavedRequest } from './CommentInbox'
+import { authClient } from '../lib/auth'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { isApproved } from '../../shared/frameStatuses'
@@ -18,7 +21,7 @@ import {
 } from '../lib/frameReview'
 import { showFrames } from '../lib/ws'
 import { frameHtmlReady } from '../lib/pages'
-import { canApproveOpenCanvas, canCommentOpenCanvas, useStore } from '../lib/store'
+import { canApproveOpenCanvas, canCommentOpenCanvas, canEditOpenCanvas, useStore } from '../lib/store'
 import { Pressable } from './ui/pressable'
 import { Input } from './ui/input'
 import { CommentComposer } from './CommentPopovers'
@@ -771,6 +774,12 @@ function ReviewComments({
   slot: string
 }) {
   const comments = useStore((s) => s.comments)
+  const user = authClient.useSession().data?.user.id
+  const canAssign = useStore(canEditOpenCanvas)
+  function assignment(c: (typeof comments)[number]) {
+    if (c.authorKind === 'user' && !c.resolvedAt && !c.forAgent && destination(c))
+      return <CommentInbox comment={c} canAssign={canAssign && !!user && user === c.fromUserId} />
+  }
   const canComment = useStore(canCommentOpenCanvas)
   const { progress, update } = useContext(VisitContext)!
   const draft = progress.drafts?.[slot]
@@ -803,13 +812,14 @@ function ReviewComments({
     if (busy || !canComment || !draft) return
     write({ ...draft, busy: true, failed: false, text })
     try {
-      if (draft.reply) await api.replyComment(draft.reply, text, mentions)
+      if (draft.reply) showSavedRequest(await api.replyComment(draft.reply, text, mentions))
       else {
         const saved = await api.addComment(frame.id, {
           ...(draft.target ?? { selector: 'body', snippet: '', x: frame.width / 2, y: frame.height / 2 }),
           text,
           mentions,
         })
+        showSavedRequest(saved)
         if (draft.target && !saved.elementId) {
           update((p) => ({ ...p, fallback: { ...p.fallback, [slot]: saved.id } }))
           useStore.getState().pushNotice('Comment saved on ' + frame.name + ' because the element could not be found.')
@@ -838,10 +848,12 @@ function ReviewComments({
               )}
             </div>
             <p className="break-words">{c.text}</p>
+            {assignment(c)}
             {replies.get(c.id)?.map((r) => (
-              <p key={r.id} className="pl-3 break-words">
+              <div key={r.id} className="pl-3 break-words">
                 <b>{r.from}</b> {r.text}
-              </p>
+                {assignment(r)}
+              </div>
             ))}
           </div>
         ))}
