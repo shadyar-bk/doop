@@ -107,11 +107,13 @@ type FramePatch = Partial<Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation
 
 /** Patch several frames as one undo step and one save each. */
 function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
-  const real = changes.filter(({ frame, patch }) =>
-    (Object.keys(patch) as (keyof FramePatch)[]).some((k) => frame[k] !== patch[k]),
-  )
-  if (!real.length) return
-  commitFrameBatch(real.map(({ frame, patch }) => ({ frameId: frame.id, before: frame, after: patch })))
+  // A delayed arrange command must not overwrite a peer's edit to an untouched field.
+  const updates = changes.flatMap(({ frame, patch }) => {
+    const after: FramePatch = {}
+    for (const key of Object.keys(patch) as (keyof FramePatch)[]) if (frame[key] !== patch[key]) after[key] = patch[key]
+    return Object.keys(after).length ? [{ frameId: frame.id, before: frame, after }] : []
+  })
+  commitFrameBatch(updates)
 }
 
 const boxOf = (f: Frame): Box => ({ x: f.x, y: f.y, width: f.width, height: f.height })
