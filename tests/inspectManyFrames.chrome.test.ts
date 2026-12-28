@@ -118,6 +118,24 @@ describe.skipIf(!findBrowserPath())('inspect_frame over many frames', () => {
     expect(await refusal({ canvas_id: other.id })).toContain('no canvas with id')
   }, 60_000)
 
+  it('refuses an inspection when view access ends during the read', async () => {
+    const shared = store.createCanvas('Revoked', 'another-owner')
+    shared.linkAccess = 'view'
+    actions.createFrame(shared.id, { name: 'Shared', width: 400, height: 300, html: CLEAN }, owner)
+    const load = store.loadPages.bind(store)
+    const read = vi.spyOn(store, 'loadPages').mockImplementationOnce(async (...args) => {
+      const result = await load(...args)
+      shared.linkAccess = 'none'
+      return result
+    })
+    try {
+      expect(await refusal({ canvas_id: shared.id })).toContain('no canvas with id')
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      read.mockRestore()
+    }
+  })
+
   it('announces feedback once per editable canvas even when the first frame is view-only', async () => {
     const shared = store.createCanvas('Shared', 'another-owner')
     shared.linkAccess = 'view'
