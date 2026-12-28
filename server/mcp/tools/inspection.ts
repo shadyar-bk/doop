@@ -9,7 +9,11 @@ import { stampRender } from '../../frameCompose.ts'
 import { renderStamp } from '../../styleVersion.ts'
 import { cacheCapture, frameScreenshot } from '../../previews.ts'
 import { canvasPages, pageFrames } from '../../../shared/pages.ts'
-import type { Frame } from '../../../shared/types.ts'
+import { backendNamed } from '../../canvasBackend.ts'
+import { CanvasLoadConflict } from '../../canvasLifecycle.ts'
+import { htmlLoaded } from '../../frameHtml.ts'
+import { store } from '../../store.ts'
+import type { Canvas, Frame } from '../../../shared/types.ts'
 import { text, err, attachPreview } from '../responses.ts'
 import { agentName, type ToolContext } from '../context.ts'
 
@@ -29,6 +33,21 @@ const CANVAS_TO_INSPECT = z
 
 const NOTHING_TO_INSPECT =
   'name what to inspect: frame_id, frame_ids, or canvas_id for every frame of a canvas (with page_id, of one page)'
+
+function inspectionSlice(canvas: Canvas, { page_id, after }: { page_id?: string; after?: string }) {
+  if (page_id && !canvasPages(canvas).some((page) => page.id === page_id))
+    return { refused: err(`No page ${page_id} on this canvas. Its pages are listed by get_canvas.`) }
+  const all = page_id ? pageFrames(canvas, page_id) : canvas.frames
+  const start = after ? all.findIndex((frame) => frame.id === after) + 1 : 0
+  if (after && !start) return { refused: err(`no frame ${after} among these frames: start again without after`) }
+  const frames = all.slice(start, start + MAX_INSPECTED_FRAMES)
+  const remaining = all.length - start - frames.length
+  return {
+    frames,
+    canvasIds: [canvas.id],
+    summary: { total: all.length, ...(remaining ? { remaining, next_after: frames.at(-1)?.id } : {}) },
+  }
+}
 
 export function registerInspectionTools(server: McpServer, ctx: ToolContext): void {
   const { actorFrom, canvasFor, frameFor, noCanvas, noFrame, withFeedbackNotice, arrive, previewMeta, embedsCard } = ctx
@@ -56,21 +75,45 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       return { frames, canvasIds, summary: missing.length ? { missing } : {} }
     }
     if (!named.canvas_id) return { refused: err(NOTHING_TO_INSPECT) }
-    const canvas = await canvasFor(named.canvas_id, 'view')
-    if (!canvas) return { refused: noCanvas(named.canvas_id) }
-    if (named.page_id && !canvasPages(canvas).some((page) => page.id === named.page_id))
-      return { refused: err(`No page ${named.page_id} on this canvas. Its pages are listed by get_canvas.`) }
-    const all = named.page_id ? pageFrames(canvas, named.page_id) : canvas.frames
-    const start = named.after ? all.findIndex((frame) => frame.id === named.after) + 1 : 0
-    if (named.after && !start)
-      return { refused: err(`no frame ${named.after} among these frames: start again without after`) }
-    const frames = all.slice(start, start + MAX_INSPECTED_FRAMES)
-    const remaining = all.length - start - frames.length
-    return {
-      frames,
-      canvasIds: [canvas.id],
-      summary: { total: all.length, ...(remaining ? { remaining, next_after: frames.at(-1)?.id } : {}) },
+    const id = named.canvas_id
+    const canvas = await canvasFor(id, 'view')
+    if (!canvas) return { refused: noCanvas(id) }
+
+    // An unopened backend may replace the frame list, including the cursor, as it opens.
+    // In that case, or if the window shifts during a read, use the whole-canvas path.
+    const initial = backendNamed(canvas.frameStore).isOpen(id) ? inspectionSlice(canvas, named) : undefined
+    if (initial?.refused) return { refused: initial.refused }
+    const versions = initial?.frames.map(({ id, updatedAt, rendered }) => ({ id, updatedAt, rendered }))
+    for (const expected of versions ? [versions, undefined] : [undefined]) {
+      const ids = expected?.map((frame) => frame.id)
+      const release = store.hold(id, ids ? { pages: [], frames: ids } : 'all')
+      try {
+        if (ids) await store.loadPages(id, [], ids)
+        else await store.load(id)
+        const current = await canvasFor(id, 'view')
+        if (!current) return { refused: noCanvas(id) }
+        const slice = inspectionSlice(current, named)
+        if (slice.refused) return { refused: slice.refused }
+        const { frames } = slice
+        if (!frames.every(htmlLoaded)) continue
+        if (
+          expected &&
+          (frames.length !== expected.length ||
+            frames.some((frame, i) => {
+              const before = expected[i]!
+              return (
+                frame.id !== before.id || frame.updatedAt !== before.updatedAt || frame.rendered !== before.rendered
+              )
+            }))
+        )
+          continue
+        // Snapshot before releasing the hold, with no await between selection and copying.
+        return { ...slice, frames: frames.map((frame) => ({ ...frame })) }
+      } finally {
+        release()
+      }
     }
+    throw new CanvasLoadConflict()
   }
 
   server.registerTool(

@@ -28,7 +28,7 @@ function argsCanvases(args: unknown): { canvasIds: Set<string>; unplaced: string
   return { canvasIds, unplaced }
 }
 
-/** Read only the named frames. Without a selection, an inspection still needs the canvas. */
+/** Read only the named frames. A canvas inspection picks its slice after authorization. */
 const READS_NAMED_FRAMES = new Set([
   'api frame.read',
   'get_frame',
@@ -83,8 +83,9 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
     ? input.frame_ids.filter((id): id is string => typeof id === 'string')
     : []
   if (target !== undefined) selection.push(target)
+  const inspectCanvas = tool === 'inspect_frame' && !selection.length
   const scopeOn = (canvasId: string): PageScope | undefined => {
-    if (indexOnly) return { pages: [], frames: [] }
+    if (indexOnly || inspectCanvas) return { pages: [], frames: [] }
     if (READS_NAMED_FRAMES.has(tool) && selection.length) return { pages: [], frames: selection }
     if (target === undefined) return undefined
     if (tool === 'update_instances' && hasGuardedEdit(input?.instances)) return { pages: [], frames: [target] }
@@ -93,7 +94,7 @@ export async function withArgsCanvases<T>(args: unknown, run: () => T | Promise<
   await Promise.all(
     canvasIds.map(async (id) => {
       /* opened first: its components say which frames hold a main */
-      if (preview || !(await store.open(id))) return
+      if (preview || !(await store.open(id)) || inspectCanvas) return
       if (lists) return loadOutlines(id)
       const scope = scopeOn(id)
       await (scope ? store.loadPages(id, scope.pages, scope.frames) : store.load(id))

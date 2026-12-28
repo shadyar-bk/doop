@@ -23,13 +23,13 @@ const HOUR = 60 * 60_000
 beforeEach(() => store.setInUse(() => false))
 
 /** An agent signed in as the canvases' owner. */
-async function mcpClient() {
+async function mcpClient(userId = 'owner') {
   const { buildMcpServer } = await import('../server/mcp.ts')
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
   const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
   const client = new Client({ name: 'cold-test', version: '1' })
   const [a, b] = InMemoryTransport.createLinkedPair()
-  await buildMcpServer('Owner', 'owner').connect(b)
+  await buildMcpServer('Owner', userId).connect(b)
   await client.connect(a)
   return client
 }
@@ -261,6 +261,76 @@ it('reads the component mains for a frame write, and the whole canvas to delete 
     'edit_frame_html',
   )
   await withArgsCanvases({ frame_id: onHome.id }, () => expect(loaded()).toEqual([true, true, true]), 'delete_frame')
+})
+
+it('inspects only the requested page window, even on a cold canvas, and reuses it', async () => {
+  const inspections = await import('../server/frameInspections.ts')
+  const { canvasId, second, onHome, onSecond, main } = await bootedPages('Inspect page')
+  const agent = await mcpClient()
+  const other = await mcpClient('outsider')
+  const args = { canvas_id: canvasId, page_id: second, after: onSecond.id }
+  const input = { name: 'inspect_frame', arguments: args }
+  const loaded = () => [onHome, onSecond, main].map((frame) => htmlLoaded(store.getFrame(frame.id)!))
+  const inspect = vi
+    .spyOn(inspections, 'inspectFrames')
+    .mockResolvedValue({ inspected: 1, withProblems: 0, problemCount: 0, frames: [] })
+  const read = vi.spyOn(frameHtmlRows, 'loadFrameHtml')
+  try {
+    expect((await other.callTool(input)).isError).toBe(true)
+    expect((await agent.callTool({ ...input, arguments: { ...args, after: 'gone' } })).isError).toBe(true)
+    expect((await agent.callTool({ ...input, arguments: { ...args, page_id: 'gone' } })).isError).toBe(true)
+    expect(loaded()).toEqual([false, false, false])
+    expect(inspect).not.toHaveBeenCalled()
+    for (let call = 0; call < 2; call++) {
+      const result = await agent.callTool(input)
+      expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+      expect(inspect).toHaveBeenLastCalledWith([expect.objectContaining({ id: main.id, html: '<p>main</p>' })])
+      expect(loaded()).toEqual([false, false, true])
+    }
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally {
+    read.mockRestore()
+    inspect.mockRestore()
+    await agent.close()
+    await other.close()
+  }
+})
+
+it('reselects after a page move and refuses a cursor deleted during a cold inspection', async () => {
+  const inspections = await import('../server/frameInspections.ts')
+  const { canvasId, home, second, onHome, onSecond, main } = await bootedPages('Moving')
+  const agent = await mcpClient()
+  const input = { name: 'inspect_frame', arguments: { canvas_id: canvasId, page_id: second, after: onSecond.id } }
+  const inspect = vi
+    .spyOn(inspections, 'inspectFrames')
+    .mockResolvedValue({ inspected: 1, withProblems: 0, problemCount: 0, frames: [] })
+  const load = store.loadPages.bind(store)
+  const read = vi.spyOn(store, 'loadPages')
+  try {
+    read.mockImplementationOnce(async (...args) => {
+      const canvas = await load(...args)
+      store.getFrame(main.id)!.pageId = home
+      store.getFrame(onHome.id)!.pageId = second
+      canvas!.frames = [store.getFrame(main.id)!, store.getFrame(onSecond.id)!, store.getFrame(onHome.id)!]
+      return canvas
+    })
+    expect((await agent.callTool(input)).isError).toBeFalsy()
+    expect(inspect).toHaveBeenCalledWith([expect.objectContaining({ id: onHome.id, html: '<p>home</p>' })])
+    expect(read).toHaveBeenCalledWith(canvasId, 'all')
+    read.mockImplementationOnce(async (...args) => {
+      const canvas = await load(...args)
+      canvas!.frames = canvas!.frames.filter((frame) => frame.id !== onSecond.id)
+      return canvas
+    })
+    expect((await agent.callTool(input)).content).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('start again without after') }),
+    ])
+    expect(inspect).toHaveBeenCalledTimes(1)
+  } finally {
+    read.mockRestore()
+    inspect.mockRestore()
+    await agent.close()
+  }
 })
 
 it('opens only metadata before a paged MCP token preview chooses its window', async () => {
