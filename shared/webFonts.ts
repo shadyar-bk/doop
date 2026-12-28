@@ -124,6 +124,21 @@ function linkedFamilies(link: string): { fonts: WebFont[]; damaged: boolean } {
   return { fonts: names.map(webFontByFamily).filter((font): font is WebFont => font !== undefined), damaged }
 }
 
+function webFontLink(url: string) {
+  return `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${url.replace(/&/g, '&amp;')}">`
+}
+
+/* Only the canonical CSS request generated below, never an arbitrary link carrying the marker. */
+export function managedWebFontsUrl(html: string): string | undefined {
+  if (!html.includes(DOOP_ATTR.webfonts)) return
+  const link = LINK_RE.exec(html)?.[0]
+  if (!link) return
+  const { fonts, damaged } = linkedFamilies(link)
+  if (damaged || !fonts.length || fonts.length > WEB_FONTS.length) return
+  const url = webFontsUrl(fonts)
+  if (link === webFontLink(url)) return url
+}
+
 /**
  * The HTML with a stylesheet link for every roster family it names in CSS and
  * does not load itself, keeping the families the existing link already
@@ -148,8 +163,7 @@ export function withWebFontLinks(
   )
   if (!wanted.length) return existing ? html.replace(LINK_RE, '') : html
   if (!damaged && wanted.length === linked.length && wanted.every((font) => linked.includes(font))) return html
-  const href = webFontsUrl(wanted).replace(/&/g, '&amp;')
-  const tag = `<link rel="stylesheet" ${DOOP_ATTR.webfonts} href="${href}">`
+  const tag = webFontLink(webFontsUrl(wanted))
   if (existing) return `${html.slice(0, existing.index)}${tag}${html.slice(existing.index + existing[0].length)}`
   return placeInHead(html, tag)
 }

@@ -11,6 +11,7 @@ import { withHostedIcons } from './iconProxy.ts'
 import { withHostedPhotos } from './photoProxy.ts'
 import { DEFAULT_CAPTURE_DELAY_MS, designPx, renderedHeight } from './renderLimits.ts'
 import { LayerNotFoundError } from './layerExport.ts'
+import { managedFontResponses } from './managedFontResponses.ts'
 import { settleFonts } from './renderFonts.ts'
 import {
   canCarrySettleMarker,
@@ -281,7 +282,9 @@ async function loadFrameInto(
   delayMs: number | 'inspect' | 'still' = DEFAULT_CAPTURE_DELAY_MS,
 ): Promise<void> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
+  const html = frameDocument(frame)
   await guardPublicPageRequests(page, {
+    cachedResponse: remoteBrowserUrl ? undefined : managedFontResponses(page, html),
     allowUrl: (url) =>
       (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
       /* where /a/ redirects to with ASSET_REDIRECTS: the same uploads, so no stranger's size limits */
@@ -293,7 +296,6 @@ async function loadFrameInto(
   /* A viewport does not need to span an entire imported landing page for
      layout/computed-style inspection; full-page content remains in the DOM. */
   await page.setViewport(frameViewport(frame.width, fitting ? frame.height : Math.min(frame.height, 4000)))
-  const html = frameDocument(frame)
   let loaded = false
   try {
     await page.setContent(html, {
