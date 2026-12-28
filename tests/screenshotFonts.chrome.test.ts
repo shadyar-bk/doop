@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { managedFontResponses } from '../server/managedFontResponses.ts'
+import { withWebFontLinks } from '../shared/webFonts.ts'
 import { settleFonts } from '../server/renderFonts.ts'
 import { findBrowserPath, openIsolatedPage, renderFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
@@ -79,6 +81,56 @@ const linkedFace = (fontDelay: number): Frame =>
   frame(`<link rel="stylesheet" href="/a/face.css?font-delay=${fontDelay}">`)
 
 describe.skipIf(!findBrowserPath())('font readiness in server renders', () => {
+  it('replays public managed fonts across fresh contexts with the same pixels and overflow', async () => {
+    const html = withWebFontLinks(frame('').html.replace('Probe', 'Inter'))
+    const css = Buffer.from(
+      `@font-face{${FACE.replace('Probe', 'Inter').replace('/a/font.woff2?delay={delay}', 'https://fonts.gstatic.com/s/inter/v1/demo.woff2')}}`,
+    )
+    const fetched: string[] = []
+    async function capture(scale: number, reuse: boolean) {
+      const { page, close } = await openIsolatedPage()
+      try {
+        await page.setViewport({ width: 1440, height: 1024, deviceScaleFactor: scale })
+        const cached = reuse ? managedFontResponses(page, html) : undefined
+        await page.setRequestInterception(true)
+        page.on('request', async (request) => {
+          const hit = await cached?.(request)
+          if (hit) return request.respond(hit)
+          const sheet = request.resourceType() === 'stylesheet'
+          if (reuse) fetched.push(request.resourceType())
+          const body = sheet ? css : FONT
+          await request.respond({
+            status: 200,
+            body,
+            headers: {
+              'cache-control': 'public, max-age=3600',
+              'content-type': sheet ? 'text/css' : 'font/woff2',
+              'content-length': String(body.length),
+              'access-control-allow-origin': '*',
+            },
+          })
+        })
+        await page.setContent(html)
+        expect(await settleFonts(page.mainFrame())).toBe('loaded')
+        const layout = await page.evaluate(() => ({
+          loaded: [...document.fonts].some((face) => face.status === 'loaded'),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        }))
+        expect(layout.loaded).toBe(true)
+        const pixels = await page.screenshot({ clip: { x: 0, y: 0, width: 320, height: 80 } })
+        return { layout, pixels }
+      } finally {
+        await close()
+      }
+    }
+    for (const scale of [1, 2]) {
+      const direct = await capture(scale, false)
+      expect(await capture(scale, true)).toEqual(direct)
+      expect(await capture(scale, true)).toEqual(direct)
+    }
+    expect(fetched).toEqual(['stylesheet', 'font'])
+  }, 60_000)
+
   it('captures a face from a linked stylesheet whose file arrives after load', async () => {
     const withFont = await renderFrame(inlineFace(0))
     const fallback = await renderFrame(frame('<style>@font-face{font-family:Probe;src:url(/a/none.woff2)}</style>'))

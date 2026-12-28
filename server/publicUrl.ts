@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import type { LookupFunction } from 'node:net'
-import type { Page } from 'puppeteer-core'
+import type { HTTPRequest, Page, ResponseForRequest } from 'puppeteer-core'
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici'
 import { env } from './env.ts'
 
@@ -247,6 +247,7 @@ export async function guardPublicPageRequests(
   page: Page,
   options: {
     allowUrl?: (url: URL) => boolean
+    cachedResponse?: (request: HTTPRequest) => Promise<Partial<ResponseForRequest> | undefined>
     fetchUrl?: typeof fetchPinnedPublicUrl
     offNetwork?: boolean
   } = {},
@@ -270,7 +271,10 @@ export async function guardPublicPageRequests(
       try {
         const requested = new URL(raw)
         if (options.allowUrl?.(requested)) {
-          await request.continue()
+          // A missing or unreadable cache entry leaves Chrome's normal request intact.
+          const hit = await options.cachedResponse?.(request).catch(() => undefined)
+          if (hit) await request.respond(hit)
+          else await request.continue()
           return
         }
         parsePublicHttpUrl(raw)
