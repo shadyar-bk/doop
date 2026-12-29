@@ -491,6 +491,25 @@ it('reads a frame the room says was made, and keeps it from being saved until it
   expect(frameHtmlReady(useStore.getState(), 'd')).toBe(true)
 })
 
+it('clears only pending frames held on this canvas and leaves the previous snapshot intact', () => {
+  const state = useStore.getState()
+  state.setCanvas(canvas())
+  const pending = Object.freeze({ a: true, b: true, c: true, gone: true } as const)
+  useStore.setState({ pendingFrames: pending })
+  const untouched = useStore.getState().canvas!.frames.find((f) => f.id === 'c')
+  state.adoptActorFrames([
+    held.get('a')!,
+    held.get('b')!,
+    { ...held.get('c')!, canvasId: 'other' },
+    frame('gone', 'p1', 'removed'),
+  ] as Frame[])
+  const after = useStore.getState()
+  expect(after.pendingFrames).toEqual({ c: true, gone: true })
+  expect(after.canvas!.frames.find((f) => f.id === 'c')).toBe(untouched)
+  state.adoptActorFrames([frame('a', 'p1', 'updated', 2) as Frame])
+  expect(useStore.getState().pendingFrames).toBe(after.pendingFrames)
+})
+
 it('takes the HTML of a read but not its fields when the room already brought later ones', async () => {
   await open()
   await until(() => htmlOf('a') === '<p>a</p>')
@@ -531,6 +550,39 @@ it('keeps the pages it read on a rejoin of the room and catches up through the a
   /* the page stays shown with what it held, and the actor's index brings what changed */
   expect(useStore.getState().stalePages.p1).toBeUndefined()
   await until(() => htmlOf('a') === '<p>while away</p>')
+})
+
+it('settles a large rejoin in batches and ignores a delayed reply from an interrupted read', async () => {
+  await open()
+  await until(() => htmlOf('a') === '<p>a</p>')
+  holdReads = true
+  const ids = Array.from({ length: 501 }, (_, i) => 'new-' + i)
+  for (const id of ids) held.set(id, frame(id, 'p1', '<p>' + id + '</p>'))
+  held.set('a', frame('a', 'p1', '<p>changed</p>', 2))
+  roomSays(init(true))
+  await tick()
+  const pending = useStore.getState().pendingFrames
+  const first = heldReads.shift()!
+  expect(first.ids).toEqual(ids.slice(0, 500))
+  actor!.deliver(answer(first))
+  expect(Object.keys(pending)).toHaveLength(501)
+  expect(useStore.getState().pendingFrames).toEqual({ 'new-500': true })
+  expect(htmlOf('new-499')).toBe('<p>new-499</p>')
+
+  const interrupted = heldReads.shift()!
+  expect(interrupted.ids).toEqual(['new-500', 'a'])
+  const late = answer(interrupted)
+  const previous = actor!
+  previous.close()
+  held.set('new-500', frame('new-500', 'p1', '<p>latest</p>', 3))
+  await until(() => heldReads.length === 1)
+  previous.deliver(late)
+  expect(useStore.getState().pendingFrames['new-500']).toBe(true)
+  actor!.deliver(answer(heldReads.shift()!))
+  expect(useStore.getState().pendingFrames).toEqual({})
+  expect(htmlOf('new-500')).toBe('<p>latest</p>')
+  expect(htmlOf('a')).toBe('<p>changed</p>')
+  expect(htmlOf('c')).toBe('')
 })
 
 it('reads again the frames using a component that changed, and a frame the server rendered again', async () => {

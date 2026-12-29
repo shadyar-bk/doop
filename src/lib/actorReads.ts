@@ -238,10 +238,22 @@ function catchUp() {
   send(current, { type: 'index' })
 }
 
+/** Index just this snapshot for a batch. A few lookups cost less than building the map. */
+function frameLookup(frames: readonly Frame[], count: number) {
+  if (count < 16) return (id: string) => frames.find((frame) => frame.id === id)
+  const byId = new Map<string, Frame>()
+  for (const frame of frames) byId.set(frame.id, frame)
+  return (id: string) => byId.get(id)
+}
+
 /** A frame this browser keeps current and may read: known, on a page that is not stale. */
-function readable(state: Pick<State, 'canvas' | 'stalePages'>, frameId: string): boolean {
+function readable(
+  state: Pick<State, 'canvas' | 'stalePages'>,
+  frameId: string,
+  lookup?: (id: string) => Frame | undefined,
+): boolean {
   const canvas = state.canvas
-  const frame = canvas?.frames.find((candidate) => candidate.id === frameId)
+  const frame = lookup ? lookup(frameId) : canvas?.frames.find((candidate) => candidate.id === frameId)
   return !!frame && !state.stalePages[framePageId(canvas!, frame)]
 }
 
@@ -353,10 +365,12 @@ function receive(current: Reader, message: Received) {
 /** The actor's index: every frame here it holds at a later version than the HTML here. */
 function caughtUp(current: Reader, index: FramesIndex) {
   const state = useStore.getState()
+  const lookup = frameLookup(state.canvas?.frames ?? [], index.frames.length)
   for (const entry of index.frames) {
-    if (!readable(state, entry.id) || state.pendingFrames[entry.id] || inFlight(current, entry.id)) continue
+    if (state.pendingFrames[entry.id]) continue
     const at = current.htmlAt.get(entry.id)
-    if (at === undefined || entry.updatedAt > at) current.queued.add(entry.id)
+    if (at !== undefined && entry.updatedAt <= at) continue
+    if (readable(state, entry.id, lookup) && !inFlight(current, entry.id)) current.queued.add(entry.id)
   }
   pump(current)
 }
@@ -431,13 +445,14 @@ function answered(current: Reader, answer: FramesRead) {
   const state = useStore.getState()
   const canvas = state.canvas
   if (!canvas || canvas.id !== current.canvasId) return
+  const lookup = frameLookup(canvas.frames, flight.ids.length - remaining.size)
   const taken: Frame[] = []
   /* pages the room is asked for whole: frames the actor could not give, with no copy held current */
   const toRoom = new Set<string>()
   const notHeld = (id: string, pageId: string) =>
     !!state.stalePages[pageId] || !!state.pendingFrames[id] || current.pages.has(pageId)
   for (const frame of answer.frames) {
-    const held = canvas.frames.find((candidate) => candidate.id === frame.id)
+    const held = lookup(frame.id)
     if (!held) continue
     const pageId = framePageId(canvas, held)
     if (placeholders.has(frame.id)) {
@@ -459,7 +474,7 @@ function answered(current: Reader, answer: FramesRead) {
   for (const id of flight.ids) {
     if (got.has(id) || remaining.has(id)) continue
     current.missing.add(id)
-    const held = canvas.frames.find((candidate) => candidate.id === id)
+    const held = lookup(id)
     if (held && state.pendingFrames[id]) toRoom.add(framePageId(canvas, held))
   }
   if (taken.length) useStore.getState().adoptActorFrames(taken)

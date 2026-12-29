@@ -876,8 +876,8 @@ export const useStore = create<State>((set, get) => ({
         const f = read.get(held.id)
         if (!f) return held
         if (pendingFrames[held.id]) {
-          const { [held.id]: _done, ...rest } = pendingFrames
-          pendingFrames = rest
+          if (pendingFrames === s.pendingFrames) pendingFrames = { ...s.pendingFrames }
+          delete pendingFrames[held.id]
         }
         /* fields as new as the copy here; the HTML is the read's either way */
         return f.updatedAt >= held.updatedAt ? mergeRead(held, f) : { ...held, html: f.html }
