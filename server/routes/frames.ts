@@ -136,6 +136,14 @@ export function mountFrameEditRoutes(app: express.Express): void {
       ...versionCheck(body.expectedUpdatedAt),
     })
     if (!frame) return res.status(404).json({ error: 'frame not found' })
+    if (
+      req.get('x-doop-ack-move') === '1' &&
+      body.requestId === undefined &&
+      body.expectedUpdatedAt === undefined &&
+      (patch.x !== undefined || patch.y !== undefined) &&
+      Object.keys(patch).every((key) => key === 'x' || key === 'y')
+    )
+      return res.json({ ok: true })
     if (document !== undefined && carriesHtml(frame))
       return res.json({ ...frameMeta(frame), htmlEdit: htmlEdit(document, frame.html) })
     res.json(frame)

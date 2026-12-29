@@ -10,12 +10,13 @@ import { watchFrameFlags } from './theirSaves'
 /** Ordinary edits keep their optimistic value on failure. A late rollback of
  *  HTML or geometry could overwrite another edit. Report the first failure
  *  per command, and keep every request visible to undo until it settles. */
-function persist(changes: FrameUpdate[]) {
+function persist(changes: FrameUpdate[], allowMoveAck = false) {
   const mutation = beginMutation()
   for (const { frameId, after } of changes) {
     /* A straight frame stores no rotation. JSON would drop an undefined field. */
     const patch = 'rotation' in after && after.rotation === undefined ? { ...after, rotation: 0 } : after
-    mutation.submit(api.updateFrame(frameId, patch), {
+    const move = allowMoveAck && Object.keys(patch).every((key) => key === 'x' || key === 'y')
+    mutation.submit<unknown>(move ? api.moveFrame(frameId, patch) : api.updateFrame(frameId, patch), {
       failure: (error) => errorMessage(error, t('inspector.saveFailed')),
     })
   }
@@ -44,7 +45,7 @@ function applyBatch(changes: FrameUpdate[]) {
 export function commitFrameBatch(changes: FrameUpdate[]) {
   if (!changes.length) return
   applyBatch(changes)
-  persist(changes)
+  persist(changes, true)
 }
 
 /** A pointer gesture has already applied its final preview to the store. */
@@ -53,7 +54,7 @@ export function commitFrameGesture(changes: FrameUpdate[], discrete = false) {
   if (!first) return
   if (changes.length === 1) recordUpdate(first.frameId, first.before, first.after, discrete)
   else recordUpdates(changes)
-  persist(changes)
+  persist(changes, true)
 }
 
 type FlagWrite = {
