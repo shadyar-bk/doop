@@ -13,14 +13,40 @@ function pageReady(state: Pick<State, 'canvas' | 'stalePages'>, pageId: string):
   return !canvas.frames.some((frame) => framePageId(canvas, frame) === pageId)
 }
 
+/* Store frame arrays are immutable. Keep a few one-off lookups cheap, then
+   share an index across page waits, shown frames and clipboard/history checks.
+   A replaced array and its index can be collected together. */
+const lookups = new WeakMap<readonly Frame[], { byId: Map<string, Frame | undefined>; complete: boolean }>()
+
+export function findPageFrame(frames: readonly Frame[], id: string): Frame | undefined {
+  let lookup = lookups.get(frames)
+  if (!lookup) {
+    lookup = { byId: new Map(), complete: false }
+    lookups.set(frames, lookup)
+  }
+  const { byId } = lookup
+  if (lookup.complete || byId.has(id)) return byId.get(id)
+  if (byId.size < 8) {
+    const frame = frames.find((candidate) => candidate.id === id)
+    byId.set(id, frame)
+    return frame
+  }
+  // Like find, take the first frame with a given id.
+  for (const frame of frames) if (!byId.has(frame.id)) byId.set(frame.id, frame)
+  lookup.complete = true
+  return byId.get(id)
+}
+
 /** The frame's HTML here is current: its page is ready. A frame this canvas
  *  does not hold counts as ready, so a caller with no canvas open is not held up. */
 export function frameHtmlReady(
   state: Pick<State, 'canvas' | 'stalePages'> & Partial<Pick<State, 'pendingFrames'>>,
   frameId: string,
 ): boolean {
-  const frame = state.canvas?.frames.find((candidate) => candidate.id === frameId)
-  return !frame || (pageReady(state, framePageId(state.canvas!, frame)) && !state.pendingFrames?.[frameId])
+  const { canvas } = state
+  if (!canvas) return true
+  const frame = findPageFrame(canvas.frames, frameId)
+  return !frame || (!state.stalePages[framePageId(canvas, frame)] && !state.pendingFrames?.[frameId])
 }
 
 /** The page is ready and none of its frames waits for its HTML from the canvas's actor
@@ -33,6 +59,22 @@ export function pageHtmlReady(
   const { canvas, pendingFrames } = state
   if (!canvas || !pendingFrames) return true
   return !canvas.frames.some((frame) => pendingFrames[frame.id] && framePageId(canvas, frame) === pageId)
+}
+
+/** A wait spanning several pages needs only one pass over the frames.
+ *  Empty pages are ready even when stale. */
+export function pagesHtmlReady(
+  state: Pick<State, 'canvas' | 'stalePages' | 'pendingFrames'>,
+  pageIds: readonly string[],
+) {
+  if (!state.canvas || !pageIds.length) return true
+  if (pageIds.length === 1) return pageHtmlReady(state, pageIds[0]!)
+  const { canvas, stalePages, pendingFrames } = state
+  const wanted = new Set(pageIds)
+  return !canvas.frames.some((frame) => {
+    const page = framePageId(canvas, frame)
+    return wanted.has(page) && (stalePages[page] || pendingFrames[frame.id])
+  })
 }
 
 /** The active page's frames, once that page is ready (none while its HTML is
