@@ -71,7 +71,7 @@ export function mountFrameEditRoutes(app: express.Express): void {
       actor: userActor(req),
     })
     if (!frames) return res.status(404).json({ error: 'frame not found' })
-    res.json(frames)
+    res.json(req.body.ack === true ? { ok: true } : frames)
   })
 
   app.patch('/api/frames/:id', async (req, res) => {

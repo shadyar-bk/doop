@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, reportedFetch, req } from '../src/lib/api'
+import { api, ApiError, reportedFetch, req } from '../src/lib/api'
 import { onApiFailure, type ApiFailure } from '../src/lib/apiFailures'
 
 /* src/lib/apiFailures.ts: the request helper reports a call the server failed, and the caller
@@ -22,6 +22,24 @@ afterEach(() => {
   onApiFailure(null)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('asks for a stack acknowledgement, accepts older servers’ frames and forwards failures without retrying', async () => {
+  const frames = [{ id: 'a', z: 2 }]
+  for (const reply of [{ ok: true }, [{ ...frames[0], html: '<p>old server</p>' }]]) {
+    const request = answer(200, reply)
+    await api.restackFrames('example', frames)
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      '/api/canvases/example/stack',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ frames, ack: true }) }),
+    )
+  }
+  const failed = answer(404, { error: 'frame not found' })
+  await expect(api.restackFrames('example', frames)).rejects.toMatchObject({
+    status: 404,
+    body: { error: 'frame not found' },
+  })
+  expect(failed).toHaveBeenCalledTimes(1)
 })
 
 describe('a failed API call', () => {
