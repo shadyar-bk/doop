@@ -104,7 +104,7 @@ async function fill(before: Canvas, asked: readonly Frame[] | undefined, memory:
   await actorCanvasReady(canvasId)
   const { frames, held, aligned } = await openActorFrames(canvasId, before.frames, wanted, !asked)
   const canvas = memory.canvas(canvasId)
-  if (!canvas) return closeActorCanvas(canvasId)
+  if (canvas !== before) return closeActorCanvas(canvasId)
   const read = new Map(frames.map((frame) => [frame.id, frame]))
   const holds = new Set(held)
   const gone = new Set<Frame>()
@@ -133,7 +133,7 @@ async function fill(before: Canvas, asked: readonly Frame[] | undefined, memory:
     if (memory.frame(frame.id) !== frame || htmlLoaded(frame) || frame.updatedAt !== updatedAt) continue
     await memory.takeHtml(frame, html)
   }
-  if (!memory.canvas(canvasId)) return closeActorCanvas(canvasId)
+  if (memory.canvas(canvasId) !== canvas) return closeActorCanvas(canvasId)
   opened.set(canvasId, { aligned })
 }
 
@@ -142,7 +142,7 @@ async function fill(before: Canvas, asked: readonly Frame[] | undefined, memory:
 export async function readActorPage(canvasId: string, frameIds: readonly string[], memory: CanvasMemory) {
   const known = frameIds.flatMap((id) => {
     const frame = memory.frame(id)
-    return frame ? [{ id, frame, updatedAt: frame.updatedAt }] : []
+    return frame?.canvasId === canvasId ? [{ id, frame, updatedAt: frame.updatedAt }] : []
   })
   const frames = await readActorFrameHtml(canvasId, frameIds)
   const held = new Map(frames.map((frame) => [frame.id, frame]))
@@ -159,7 +159,10 @@ export async function readActorPage(canvasId: string, frameIds: readonly string[
     await memory.takeHtml(frame, actorFrame.html)
   }
   /* rows behind the actor are written; none is dropped here (membership is the open's to settle) */
-  const current = frames.filter((frame) => memory.frame(frame.id)?.updatedAt === frame.updatedAt)
+  const current = frames.filter((frame) => {
+    const live = memory.frame(frame.id)
+    return live?.canvasId === canvasId && live.updatedAt === frame.updatedAt
+  })
   void alignActorFrameRows(canvasId, current, known, frameIds)
 }
 

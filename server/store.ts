@@ -171,6 +171,43 @@ interface KeptPerCanvas {
   evict(idle: (canvasId: string, usedAt: number) => boolean): void
 }
 
+/** The canvas map is also used directly. Replacing, removing or clearing its entries must
+ * release the same frame references as eviction does. */
+class LoadedCanvases extends Map<string, Canvas> {
+  readonly frameIndex = new Map<string, Frame>()
+
+  override set(id: string, canvas: Canvas) {
+    const previous = this.get(id)
+    if (previous) this.unindexFrames(previous)
+    super.set(id, canvas)
+    this.indexFrames(canvas)
+    return this
+  }
+
+  override delete(id: string) {
+    const canvas = this.get(id)
+    if (canvas) this.unindexFrames(canvas)
+    return super.delete(id)
+  }
+
+  override clear() {
+    this.frameIndex.clear()
+    super.clear()
+  }
+
+  indexFrames(canvas: Canvas, frames = canvas.frames) {
+    for (const frame of frames) {
+      if (frame.canvasId === canvas.id && !this.frameIndex.has(frame.id)) this.frameIndex.set(frame.id, frame)
+    }
+  }
+
+  unindexFrames(canvas: Canvas) {
+    for (const frame of canvas.frames) {
+      if (frame.canvasId === canvas.id && this.frameIndex.get(frame.id) === frame) this.frameIndex.delete(frame.id)
+    }
+  }
+}
+
 /**
  * In-memory canvas/frame state — the hot path for reads, reveals and
  * broadcasts. Every committed mutation is mirrored to the database via
@@ -202,8 +239,9 @@ interface KeptPerCanvas {
  * once its actor's commits are in memory (`dropIdleCanvases`).
  */
 class Store {
-  canvases = new Map<string, Canvas>()
-  private frameIndex = new Map<string, Frame>()
+  private readonly loaded = new LoadedCanvases()
+  readonly canvases: Map<string, Canvas> = this.loaded
+  private readonly frameIndex = this.loaded.frameIndex
   /** the page copy in flight per canvas, so the next one waits for it */
   private pageCopies = new Map<string, Promise<unknown>>()
   /** canvases whose components and tokens did not come with their rows and are not in memory yet
@@ -355,34 +393,10 @@ class Store {
     for (const c of canvases) this.adopt(c)
   }
 
-  /** The same objects as in the canvas, including when its actor replaces the list.
-   * A rollback must not displace a newer frame that took the same id. */
-  private indexFrames(canvas: Canvas, frames = canvas.frames) {
-    for (const frame of frames) {
-      if (frame.canvasId === canvas.id && !this.frameIndex.has(frame.id)) this.frameIndex.set(frame.id, frame)
-    }
-  }
-
-  private unindexFrames(canvas: Canvas) {
-    for (const frame of canvas.frames) if (this.frameIndex.get(frame.id) === frame) this.frameIndex.delete(frame.id)
-  }
-
-  private keepCanvas(canvas: Canvas) {
-    const previous = this.canvases.get(canvas.id)
-    if (previous) this.unindexFrames(previous)
-    this.canvases.set(canvas.id, canvas)
-    this.indexFrames(canvas)
-  }
-
-  private removeCanvas(canvas: Canvas) {
-    this.unindexFrames(canvas)
-    this.canvases.delete(canvas.id)
-  }
-
   /** Take a canvas read from the database into memory. */
   private adopt(c: Canvas) {
     c.pages = canvasPages(c)
-    this.keepCanvas(c)
+    this.canvases.set(c.id, c)
     const backend = backendFor(c)
     const readContent = backend.contentLeftOut(c)
     if (readContent) {
@@ -432,7 +446,8 @@ class Store {
   async openFrame(frameId: string): Promise<Frame | undefined> {
     const canvasId = this.getFrame(frameId)?.canvasId ?? (await persist.frameCanvasId(frameId))
     if (!canvasId || !(await this.open(canvasId))) return undefined
-    return this.getFrame(frameId)
+    const frame = this.getFrame(frameId)
+    return frame?.canvasId === canvasId ? frame : undefined
   }
 
   /** The canvas with every frame's HTML in memory (`loadPages` of every
@@ -734,16 +749,17 @@ class Store {
    *  first (`openFrame`); undefined when the frame is gone. */
   async loadFrame(frameId: string): Promise<Frame | undefined> {
     const frame = await this.openFrame(frameId)
-    if (frame) await this.loadForFrames(frame.canvasId, [frameId])
-    return this.getFrame(frameId)
+    if (!frame) return undefined
+    await this.loadForFrames(frame.canvasId, [frameId])
+    return this.getFrame(frameId) === frame ? frame : undefined
   }
 
   /** The canvas's frames are these, as its backend has them (`CanvasMemory.setFrames`). */
   private setFrames(canvas: Canvas, frames: readonly Frame[], unread: readonly Frame[]) {
-    this.unindexFrames(canvas)
+    this.loaded.unindexFrames(canvas)
     canvas.frames.splice(0, canvas.frames.length, ...frames)
     canvas.frames.sort(byStack)
-    this.indexFrames(canvas)
+    this.loaded.indexFrames(canvas)
     for (const frame of unread) noteRefsUnknown(frame)
   }
 
@@ -921,7 +937,7 @@ class Store {
   /** Let a canvas go from memory, and what is kept here for it. */
   private dropCanvas(canvas: Canvas) {
     const canvasId = canvas.id
-    this.removeCanvas(canvas)
+    this.canvases.delete(canvasId)
     this.lifecycle.forgetCanvas(canvasId)
     this.revisionsUsed.delete(canvasId)
     this.previewWanted.delete(canvasId)
@@ -945,6 +961,7 @@ class Store {
     const canvasId = canvas.id
     const backend = backendFor(canvas)
     const current = (id: string) => {
+      if (this.canvases.get(canvasId) !== canvas) return undefined
       const frame = this.getFrame(id)
       return frame?.canvasId === canvasId ? frame : undefined
     }
@@ -965,23 +982,26 @@ class Store {
     const byId = new Map(rows.filter((row) => row.canvasId === canvasId).map((row) => [row.id, row]))
     // A regular open or a write completed while the standalone read
     // waited. Prefer that snapshot, including deletions and streams.
-    const liveIsNewer = (id: string) => {
-      const live = current(id)
+    const useLive = (id: string) => {
+      /* A detached canvas or an id reclaimed elsewhere invalidates the standalone copy too. */
+      if (this.canvases.get(canvasId) !== canvas || backend.isOpen(canvasId)) return true
+      const live = this.getFrame(id)
+      if (!live) return false
       const row = byId.get(id)
-      return backend.isOpen(canvasId) || (!!live && htmlLoaded(live) && (!row || live.updatedAt >= row.updatedAt))
+      return live.canvasId !== canvasId || (htmlLoaded(live) && (!row || live.updatedAt >= row.updatedAt))
     }
     const copies = new Map<string, Frame>()
     const ahead: Frame[] = []
     for (const id of ids) {
       if (full(ahead)) break
       const row = byId.get(id)
-      if (row && !liveIsNewer(id)) copies.set(id, await this.standaloneCopy(row))
+      if (row && !useLive(id)) copies.set(id, await this.standaloneCopy(row))
       const frame = copies.get(id) ?? current(id)
       if (frame) ahead.push(frame)
     }
     const read = (id: string) =>
-      liveIsNewer(id) ? current(id) : (copies.get(id) ?? (byId.has(id) ? current(id) : undefined))
-    const reached = (id: string) => liveIsNewer(id) || copies.has(id) || !byId.has(id)
+      useLive(id) ? current(id) : (copies.get(id) ?? (byId.has(id) ? current(id) : undefined))
+    const reached = (id: string) => useLive(id) || copies.has(id) || !byId.has(id)
     return { read, reached, revision: () => (backend.isOpen(canvasId) ? appliedRevision(canvasId) : revision) }
   }
 
@@ -1014,7 +1034,7 @@ class Store {
     ])
     await this.revisionsToRead(frame.canvasId, [html ?? ''])
     const current = this.getFrame(frameId)
-    if (!current) return undefined
+    if (current !== frame) return undefined
     if (htmlLoaded(current)) return withHtml(current, current.html)
     return withHtml(current, this.wakeHtml(current.canvasId, html ?? '', frameId))
   }
@@ -1024,7 +1044,7 @@ class Store {
    *  when it carries its html; otherwise this rejects. */
   async renderSource(frame: Frame): Promise<Frame> {
     const source = await this.renderableFrame(frame.id)
-    if (source) return source
+    if (source?.canvasId === frame.canvasId) return source
     if (htmlLoaded(frame)) return frame
     throw new Error(`frame ${frame.id} no longer exists`)
   }
@@ -1172,7 +1192,7 @@ class Store {
     if (workspaceId && folderId) canvas.folderId = folderId
     requireBoundary('store.createCanvas')
     placeCanvas(canvas).begin(canvas.id)
-    this.keepCanvas(canvas)
+    this.canvases.set(canvas.id, canvas)
     canvas.pages = canvasPages(canvas)
     this.lifecycle.touchPages(
       canvas.id,
@@ -1184,7 +1204,7 @@ class Store {
     this.lifecycle.useCanvas(canvas.id, now)
     recordUndo(() => {
       if (this.canvases.get(canvas.id) !== canvas) return
-      this.removeCanvas(canvas)
+      this.canvases.delete(canvas.id)
       this.lifecycle.detachPages(canvas.id)
       this.lifecycle.forgetCanvas(canvas.id)
     })
@@ -1202,7 +1222,7 @@ class Store {
       await accessWrite(persist.insertCanvas(canvas))
     } catch (error) {
       if (this.canvases.get(canvas.id) === canvas) {
-        this.removeCanvas(canvas)
+        this.canvases.delete(canvas.id)
         this.lifecycle.detachPages(canvas.id)
         backendFor(canvas).close(canvas.id)
       }
@@ -1286,7 +1306,7 @@ class Store {
     /* by the copier's flags, whatever the source is kept in */
     const backend = placeCanvas(canvas)
     const copied = await persist.saveCanvasCopy(canvas, stored)
-    this.keepCanvas(canvas)
+    this.canvases.set(canvas.id, canvas)
     backend.begin(canvas.id, copied)
     this.lifecycle.touchPages(
       canvas.id,
@@ -1394,7 +1414,7 @@ class Store {
     const live = this.slotCopiedPage(canvas, source, page, guides)
     canvas.frames.push(...frames)
     canvas.frames.sort(byStack)
-    this.indexFrames(canvas, frames)
+    this.loaded.indexFrames(canvas, frames)
     canvas.updatedAt = Math.max(canvas.updatedAt, now)
     /* always: a canvas save made during the copy was queued with the page list before it, and
        lands after the copy's own write (persist's row order) */
@@ -1595,12 +1615,15 @@ class Store {
     checkPropertyCommit(id)
     forgetStyleVersions(id)
     const restorePages = this.lifecycle.detachPages(id)
-    this.removeCanvas(c)
+    this.canvases.delete(id)
     /* a lookup of it from now on answers "none" */
     this.lifecycle.noteAbsent(id)
     recordUndo(() => {
       if (this.canvases.has(id)) return
-      this.keepCanvas(c)
+      /* As with deleteFrame, a later write may have claimed an id while this one waited. */
+      if (c.frames.some((frame) => this.frameIndex.has(frame.id)))
+        c.frames = c.frames.filter((frame) => !this.frameIndex.has(frame.id))
+      this.canvases.set(id, c)
       restorePages()
       this.lifecycle.restoreCanvas(id)
     })
@@ -2160,13 +2183,14 @@ class Store {
     const c = this.getCanvas(canvasId)
     if (!c) return undefined
     /* an id given is never one a frame has already: nothing is overwritten */
-    if (input.id !== undefined && this.frameIndex.has(input.id)) return undefined
+    const id = input.id ?? nanoid(10)
+    if (this.frameIndex.has(id)) return undefined
     const pageId = input.pageId ?? canvasPages(c)[0]!.id
     if (!canvasPages(c).some((page) => page.id === pageId)) return undefined
     const now = Date.now()
     const { x, y, z } = placeNewFrame(input, pageFrames(c, pageId), now)
     const frame: Frame = {
-      id: input.id ?? nanoid(10),
+      id,
       canvasId,
       pageId,
       name: input.name,

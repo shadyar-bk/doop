@@ -38,12 +38,13 @@ export const postgresBackend: CanvasBackend = {
   rowsCurrent: () => true,
 
   async readHtml(canvasId, frameIds, memory) {
+    const requested = frameIds.map((id) => memory.frame(id))
     const stored = await loadFrameHtml(frameIds)
     await memory.readRevisionsFor(canvasId, stored.values())
-    for (const id of frameIds) {
-      const frame = memory.frame(id)
-      /* gone, or written while the read was in flight: that html is newer */
-      if (!frame || htmlLoaded(frame)) continue
+    for (const frame of requested) {
+      /* A replacement, even under the same id, needs a read of its own. */
+      if (frame?.canvasId !== canvasId || memory.frame(frame.id) !== frame || htmlLoaded(frame)) continue
+      const { id } = frame
       const html = stored.get(id)
       if (html === undefined) console.error('[store] frame has no stored html', id)
       await memory.takeHtml(frame, html ?? '', true)

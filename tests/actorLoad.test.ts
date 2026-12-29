@@ -188,6 +188,18 @@ it('waits for what an opening waits for, then reads the frames, and is open once
   expect(calls).toEqual(['hook', 'index', 'frames'])
 })
 
+it('leaves a replacement canvas alone when the previous actor read finishes', async () => {
+  const { id, home } = await canvasOnActor()
+  actor.frames.mockImplementationOnce(async () => {
+    store.canvases.set(id, { ...store.getCanvas(id)!, frames: [] })
+    return held.get(id)!
+  })
+  await store.load(id)
+  expect(store.getCanvas(id)!.frames).toEqual([])
+  expect(store.getFrame(home.id)).toBeUndefined()
+  expect(actorBackend.isOpen(id)).toBe(false)
+})
+
 it('keeps an idle canvas while a write of it waits or its feeder works, and closes its socket once', async () => {
   const { id, first, second, home } = await canvasOnActor()
   await store.load(id)
@@ -409,6 +421,8 @@ it('reads views of a canvas that is not open without opening it', async () => {
   expect(htmlLoaded(store.getFrame(home.id)!)).toBe(false)
   expect(actorBackend.isOpen(id)).toBe(false)
   expect(closes(id)).toEqual([])
+  store.canvases.delete(id)
+  expect(read(home.id)).toBeUndefined()
 })
 
 it('keeps the earlier revisions of an idle canvas’s components, which come with them alone', async () => {
