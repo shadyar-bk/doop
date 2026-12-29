@@ -26,6 +26,8 @@ vi.mock('../src/lib/api', () => ({
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 const { ApiError } = await import('../src/lib/api')
 const { useStore } = await import('../src/lib/store')
+const { editorSession } = await import('../src/lib/editorSession')
+const { upsertRoomFrame } = await import('../src/lib/ws')
 const { savePages, moveFramesToPage, duplicatePage } = await import('../src/lib/pageEdits')
 const { clearHistory, recordCreate, deleteFrameTracked, undo, redo } = await import('../src/lib/history')
 const pages = [
@@ -86,6 +88,61 @@ it('does not overwrite a newer page broadcast with an older HTTP response', asyn
   resolve(saved)
   await pending
   expect(useStore.getState().canvas!.pages).toHaveLength(4)
+})
+
+async function framePublications(pending: Promise<void>) {
+  let count = 0
+  const stop = useStore.subscribe((state, previous) => {
+    if (state.canvas?.frames !== previous.canvas?.frames) count++
+  })
+  try {
+    await pending
+    return count
+  } finally {
+    stop()
+  }
+}
+
+it.each(['edit', 'same version', 'delete', 'another move', 'no change'])(
+  'keeps the room state after a move echo and %s',
+  async (change) => {
+    const moved = { ...frame, pageId: 'first', updatedAt: 1 }
+    api.updateFrame.mockResolvedValueOnce(moved)
+    const pending = moveFramesToPage(canvas, ['f'], 'first')
+    upsertRoomFrame(moved)
+    if (change === 'edit') upsertRoomFrame({ ...moved, updatedAt: 2, html: '<p>Agent edit</p>' })
+    if (change === 'another move') upsertRoomFrame({ ...frame, updatedAt: 2 })
+    if (change === 'same version') useStore.getState().patchFrameLocal('f', { name: 'New title' })
+    if (change === 'delete') useStore.getState().removeFrame('f')
+    const frames = useStore.getState().canvas!.frames
+    const publications = await framePublications(pending)
+    expect(api.updateFrame).toHaveBeenCalledTimes(1)
+    expect.soft(publications).toBe(0)
+    expect(useStore.getState().canvas!.frames).toEqual(frames)
+    await undo()
+    expect(api.updateFrame).toHaveBeenCalledTimes(change === 'delete' || change === 'another move' ? 1 : 2)
+  },
+)
+
+it.each([0, 1])('applies a move at version %i without an echo while another frame changes', async (updatedAt) => {
+  const other = { ...frame, id: 'other' }
+  useStore.getState().setCanvas({ ...canvas, frames: [frame, other] })
+  const moved = { ...frame, pageId: 'first', z: 3, updatedAt }
+  api.updateFrame.mockResolvedValueOnce(moved)
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  const edited = { ...other, name: 'Edited', updatedAt: 2 }
+  upsertRoomFrame(edited)
+  expect(await framePublications(pending)).toBe(1)
+  expect(useStore.getState().canvas!.frames).toEqual([edited, moved])
+})
+
+it.each([0, 1])('keeps local edits before a move reply at version %i without an echo', async (updatedAt) => {
+  const moved = { ...frame, pageId: 'first', z: 3, updatedAt }
+  api.updateFrame.mockResolvedValueOnce(moved)
+  const pending = moveFramesToPage(canvas, ['f'], 'first')
+  useStore.getState().patchFrameLocal('f', { name: 'New title' })
+  await pending
+  expect(useStore.getState().canvas!.frames).toEqual([{ ...moved, name: 'New title' }])
 })
 
 it('undoes and redoes a page move as one group without deleting the created frame', async () => {
@@ -292,6 +349,51 @@ it('waits for page deletion to save before undoing it and preserves redo', async
   expect(useStore.getState().canvas!.pages).toEqual(pages)
   await redo()
   expect(useStore.getState().canvas!.pages).toEqual([pages[0]])
+})
+
+it.each(['delete', 'reconnect', 'missed creation'])(
+  'keeps a copied frame gone after %s while accepting a missing echo for its sibling',
+  async (change) => {
+    const page = { id: 'copy', name: 'Exploration copy' }
+    const copied = { ...frame, id: 'f2', pageId: page.id, updatedAt: 1 }
+    const sibling = { ...copied, id: 'f3' }
+    api.duplicatePage.mockResolvedValueOnce({ page, pages: [...pages, page], frames: [copied, sibling] })
+    const pending = duplicatePage(canvas, 'second')
+    useStore.getState().setPages([...pages, page])
+    if (change !== 'missed creation') upsertRoomFrame(copied)
+    if (change === 'reconnect') useStore.getState().setCanvas({ ...canvas, pages: [...pages, page] })
+    else useStore.getState().removeFrame(copied.id)
+    const publications = await framePublications(pending)
+    expect(api.duplicatePage).toHaveBeenCalledTimes(1)
+    expect(editorSession().pageCopyRemovals.size).toBe(0)
+    expect.soft(publications).toBe(1)
+    expect(useStore.getState().canvas!.frames).toEqual([frame, sibling])
+    await undo()
+    expect(api.deleteFrame.mock.calls).toEqual([[sibling.id]])
+    await redo()
+    expect(api.createFrame).toHaveBeenCalledTimes(1)
+  },
+)
+
+it.each(['room', 'reconnect'])('leaves a copied page deleted after a %s update before the reply', async (via) => {
+  const page = { id: 'copy', name: 'Copy' }
+  api.duplicatePage.mockResolvedValueOnce({ page, pages: [...pages, page], frames: [] })
+  const pending = duplicatePage(canvas, 'second')
+  useStore.getState().setPages([...pages, page])
+  if (via === 'room') useStore.getState().setPages(pages)
+  else useStore.getState().setCanvas(canvas)
+  await pending
+  expect(useStore.getState().canvas!.pages).toEqual(pages)
+  await undo()
+  expect(api.setPages).not.toHaveBeenCalled()
+})
+
+it('stops tracking removals when a page copy fails', async () => {
+  api.duplicatePage.mockRejectedValueOnce(new Error('Offline'))
+  await expect(duplicatePage(canvas, 'second')).rejects.toThrow('Offline')
+  expect(editorSession().pageCopyRemovals.size).toBe(0)
+  await undo()
+  expect(api.setPages).not.toHaveBeenCalled()
 })
 
 it('shows a duplicated page and undoes it frames-first, redoing it page-first', async () => {

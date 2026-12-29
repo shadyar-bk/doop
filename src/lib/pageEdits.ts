@@ -1,5 +1,6 @@
 import { beginMutation } from './editorMutation'
-import type { ClientCanvas, CanvasPageInfo } from '../../shared/types'
+import { editorSession } from './editorSession'
+import type { ClientCanvas, CanvasPageInfo, Frame } from '../../shared/types'
 import { canvasPages, framePageId, mergePageReply, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
@@ -54,20 +55,31 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
   const task = (async () => {
     const expected = canvasPages(canvas)
     const activeBefore = useStore.getState().activePageId
-    const copy = await api.duplicatePage(canvas.id, pageId)
+    /* The page can arrive before any of its frames. Only a removal seen
+       during this request distinguishes a deletion from a missing echo. */
+    const { pageCopyRemovals } = editorSession()
+    const removed = { frames: new Set<string>(), pages: new Set<string>() }
+    pageCopyRemovals.add(removed)
+    let copy
+    try {
+      copy = await api.duplicatePage(canvas.id, pageId)
+    } finally {
+      pageCopyRemovals.delete(removed)
+    }
     const state = useStore.getState()
-    if (!mutation.current() || !state.canvas) return
+    if (!mutation.current() || !state.canvas || removed.pages.has(copy.page.id)) return
     /* history holds only this action's change (the copy after its source),
        not whatever collaborators did to the list meanwhile, so undo takes
        back the copy alone */
     const after = [...expected]
     after.splice(expected.findIndex((page) => page.id === pageId) + 1, 0, copy.page)
-    recordPageCopy(canvas.id, expected, after, activeBefore, copy.page.id, copy.frames)
+    const frames = copy.frames.filter((f) => !removed.frames.has(f.id))
+    recordPageCopy(canvas.id, expected, after, activeBefore, copy.page.id, frames)
     /* the broadcast usually lands first; a page list or frame that already
        moved on past this response is left alone */
     const live = canvasPages(state.canvas)
     if (samePages(live, expected)) state.setPages(mergePageReply(expected, live, copy.pages), canvas.id)
-    for (const frame of copy.frames) {
+    for (const frame of frames) {
       const local = findPageFrame(state.canvas.frames, frame.id)
       if (local && local.updatedAt >= frame.updatedAt) continue
       if (frame.html === undefined) upsertRoomFrame(frame)
@@ -78,6 +90,19 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
   return mutation.track(task)
 }
 
+/** An echo may already carry the move, with further edits on top. Without
+ *  an echo, keep local edits made since the request alongside the move. */
+function moveReply(before: Frame, local: Frame, saved: Frame): Frame | undefined {
+  if (local.updatedAt > saved.updatedAt) return
+  if (local === before) return saved
+  if (local.updatedAt === saved.updatedAt && (local.updatedAt !== before.updatedAt || local.pageId === saved.pageId))
+    return
+  if (local.updatedAt !== before.updatedAt) return saved
+  // A page-list broadcast can fill in a legacy frame's implicit page id.
+  const edits = Object.entries(local).filter(([key, value]) => key !== 'pageId' && value !== before[key as keyof Frame])
+  return { ...saved, ...Object.fromEntries(edits) }
+}
+
 export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: string) {
   const mutation = beginMutation(canvas.id)
   const task = (async () => {
@@ -85,11 +110,16 @@ export function moveFramesToPage(canvas: ClientCanvas, ids: string[], pageId: st
     try {
       for (const id of ids) {
         if (!mutation.current()) return
-        const before = canvas.frames.find((f) => f.id === id)
+        const before = useStore.getState().canvas?.frames.find((f) => f.id === id)
         if (!before || framePageId(canvas, before) === pageId) continue
         const frame = await api.updateFrame(id, { pageId })
         if (!mutation.current()) return
-        useStore.getState().upsertFrame(frame)
+        const state = useStore.getState()
+        const local = state.canvas?.frames.find((f) => f.id === id)
+        if (!local) continue
+        const reply = moveReply(before, local, frame)
+        if (reply) state.upsertFrame(reply)
+        else if (framePageId(canvas, local) !== pageId) continue
         /* the server puts it in front on its new page; undo puts it back
            where it was in the old page's stack, not in front there */
         moved.push({
