@@ -3,7 +3,7 @@ import { activeComponents, type ComponentDef } from '../shared/components.ts'
 import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
 import { resolveToken, type DesignToken } from '../shared/designTokens.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
-import { findComponentCandidates, type CandidateFrame } from './componentCandidates.ts'
+import { repeatedBlocks, type CandidateFrame } from './componentCandidates.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import { firstBlock, withoutBlock } from '../shared/htmlBlocks.ts'
 import { authoredCss, declarationsOnly, hexesIn, normalHex } from './authoredCss.ts'
@@ -31,7 +31,7 @@ export type ReviewedFrame = CandidateFrame & Pick<Frame, 'pageId'>
 /** Repeated structures inside one frame's markup, biggest first. */
 function repeatsIn(frame: CandidateFrame) {
   /* the threshold goes in first: two panels of three rows each are three rows repeated, not two panels */
-  return findComponentCandidates([frame], MAX_REPEAT_NOTES, REPEATS).filter((candidate) => candidate.elements_each >= 2)
+  return repeatedBlocks(frame, MAX_REPEAT_NOTES, REPEATS)
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
