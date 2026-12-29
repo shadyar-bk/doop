@@ -28,8 +28,8 @@ import {
   dropEntry,
   recordCreate,
   recordLayerName,
-  recordStack,
   recordUpdate,
+  reserveStack,
   saveStack,
   saveLayerName,
   trackSave,
@@ -334,7 +334,7 @@ export function isStackLocked(frame: Frame): boolean {
 /** Move a frame (or a standalone element, which is one) to `index` of its
  *  page's back-to-front order, `frames` — the page's frames as the stage
  *  paints them. One undo step and one request, however many frames had to
- *  be renumbered to make room; a refused save puts every frame back. A
+ *  be renumbered to make room; a refusal reverts only this move. A
  *  locked frame or shape stays where it is. */
 export function restackFrame(frames: Frame[], frameId: string, index: number) {
   restackFrames(frames, [frameId], index)
@@ -354,12 +354,11 @@ export function restackFrames(frames: Frame[], ids: readonly string[], index: nu
   if (!after.length) return
   const canvasId = frames.find((f) => f.id === movable[0])!.canvasId
   const before = after.map(({ id }) => ({ id, z: stackOf(frames.find((f) => f.id === id)!) }))
-  recordStack(canvasId, before, after)
-  trackSave(
-    saveStack(canvasId, before, after).catch((err: unknown) => {
-      useStore.getState().pushNotice(errorMessage(err, 'Couldn’t change the layer order'))
-    }),
-  )
+  const entry = reserveStack(canvasId, before, after)
+  beginMutation(canvasId).submit(saveStack(canvasId, before, after), {
+    ...entry,
+    failure: (err) => errorMessage(err, 'Couldn’t change the layer order'),
+  })
 }
 
 /** Make room for a new frame at `index` of the page's back-to-front order
