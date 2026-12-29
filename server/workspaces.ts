@@ -5,6 +5,7 @@ import { and, eq, inArray, isNotNull, or } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from './db/index.ts'
 import * as writes from './db/writes/lifecycle.ts'
+import { inRowOrder } from './db/writes/rowQueue.ts'
 import * as t from './db/schema.ts'
 import * as authSchema from './db/auth-schema.ts'
 import { store } from './store.ts'
@@ -96,9 +97,7 @@ const members = new Map<string, Map<string, Membership>>()
 
 const ORIGIN = env.BETTER_AUTH_URL
 
-/* a write that changes nothing of who may open what (a name, a library or personal-canvas
-   policy), written through and not awaited; access writes (`accessWrite`) and billing's
-   (`changeBilling`) are awaited */
+/* The library and personal-canvas policies are written in the background. */
 function swallow(p: Promise<unknown>) {
   writes.swallow(p, 'workspaces.write')
 }
@@ -321,13 +320,26 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
   return ws
 }
 
-function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  ws.name = name
-  ws.updatedAt = Date.now()
-  swallow(db.update(t.workspaces).set({ name, updatedAt: ws.updatedAt }).where(eq(t.workspaces.id, id)))
-  return ws
+/* Store names and frame statuses in request order per workspace. A refused write
+   changes nothing and leaves the next request free to try. */
+function saveWorkspaceSetting(ws: WorkspaceRecord, change: { name: string } | { frameStatuses: FrameStatus[] | null }) {
+  return mustSave(
+    'workspaces.write',
+    inRowOrder(t.workspaces, ws.id, undefined, async () => {
+      /* Read the count for the reply first. A failed read leaves nothing saved,
+         and the reply need not wait on a read while a later edit lands. */
+      const counts = await countWorkspaceCanvases([ws.id])
+      const patch = { ...change, updatedAt: Date.now() }
+      const [saved] = await db
+        .update(t.workspaces)
+        .set(patch)
+        .where(eq(t.workspaces.id, ws.id))
+        .returning({ id: t.workspaces.id })
+      if (!saved) throw new Error('Workspace no longer exists')
+      Object.assign(ws, patch)
+      return counts.get(ws.id) ?? 0
+    }),
+  )
 }
 
 function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
@@ -350,24 +362,6 @@ let statusesChanged: (workspaceId: string) => void = () => {}
 
 export function onFrameStatusesChanged(listener: (workspaceId: string) => void) {
   statusesChanged = listener
-}
-
-/** Set the workspace's frame statuses, or go back to the defaults (null).
- *  Frames whose status is gone from the list read as the first status of
- *  their category (shared/frameStatuses.ts), so nothing is rewritten. */
-function setFrameStatuses(id: string, statuses: FrameStatus[] | null): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  const before = { frameStatuses: ws.frameStatuses, updatedAt: ws.updatedAt }
-  ws.frameStatuses = statuses
-  ws.updatedAt = Date.now()
-  recordUndo(() => Object.assign(ws, before))
-  const updatedAt = ws.updatedAt
-  afterCommit(() => {
-    swallow(db.update(t.workspaces).set({ frameStatuses: statuses, updatedAt }).where(eq(t.workspaces.id, id)))
-    statusesChanged(id)
-  })
-  return ws
 }
 
 /* Who hears that a canvas went private without a request on that canvas: the
@@ -962,7 +956,7 @@ workspacesRouter.patch('/:id', async (req, res) => {
     personalCanvases === undefined
   )
     return res.status(400).json({ error: 'name required' })
-  if (name) renameWorkspace(ws.id, name)
+  const count = name ? await saveWorkspaceSetting(ws, { name }) : undefined
   if (policy !== undefined) setLibraryPublish(ws.id, policy)
   try {
     /* stored whenever asked for, even when the server's copy already says so: access reads the
@@ -975,7 +969,7 @@ workspacesRouter.patch('/:id', async (req, res) => {
   }
   if (personalCanvases !== undefined && personalCanvases !== ws.personalCanvases)
     setPersonalCanvases(ws.id, personalCanvases)
-  res.json(await summaryFor(ws, req.user!.id))
+  res.json(count === undefined ? await summaryFor(ws, req.user!.id) : summaryWith(ws, req.user!.id, count))
 })
 
 /* The workspace's frame statuses: { statuses } replaces the list, { statuses:
@@ -986,8 +980,9 @@ workspacesRouter.put('/:id/frame-statuses', async (req, res) => {
   const raw: unknown = req.body?.statuses
   const statuses = raw === null ? null : parseFrameStatuses(raw)
   if (typeof statuses === 'string') return res.status(400).json({ error: statuses })
-  setFrameStatuses(ws.id, statuses)
-  res.json(await summaryFor(ws, req.user!.id))
+  const count = await saveWorkspaceSetting(ws, { frameStatuses: statuses })
+  afterCommit(() => statusesChanged(ws.id))
+  res.json(summaryWith(ws, req.user!.id, count))
 })
 
 workspacesRouter.delete('/:id', async (req, res) => {
