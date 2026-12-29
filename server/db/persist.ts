@@ -647,6 +647,14 @@ export function saveFrameVersion(version: FrameVersion | ApprovedDesign, map?: F
   })
 }
 
+/** Match length(text) on the stored HTML. JS counts each surrogate pair twice. */
+function versionHtmlLength(html: string) {
+  let length = html.length
+  const pairs = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g
+  while (pairs.test(html)) length--
+  return length
+}
+
 export async function appendFrameVersion(version: FrameVersion, writer: Pick<Db, 'select' | 'insert' | 'delete'> = db) {
   /* a burst that ended where it began (an edit typed and reverted) would
      snapshot the same state twice — the newest row already holds it. Size
@@ -664,6 +672,7 @@ export async function appendFrameVersion(version: FrameVersion, writer: Pick<Db,
     frameId: version.frameId,
     canvasId: version.canvasId,
     html: version.html,
+    htmlLength: versionHtmlLength(version.html),
     width: version.width,
     height: version.height,
     savedAt: version.savedAt,
@@ -706,7 +715,7 @@ export async function listFrameVersions(frameId: string): Promise<FrameVersionIn
       savedAt: t.frameVersions.savedAt,
       savedBy: t.frameVersions.savedBy,
       savedByKind: t.frameVersions.savedByKind,
-      htmlBytes: sql<number>`length(${t.frameVersions.html})`,
+      htmlBytes: sql<number>`coalesce(${t.frameVersions.htmlLength}, length(${t.frameVersions.html}))`,
     })
     .from(t.frameVersions)
     .where(historyOf(frameId))

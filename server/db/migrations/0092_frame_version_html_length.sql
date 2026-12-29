@@ -1,0 +1,1 @@
+ALTER TABLE "frame_versions" ADD COLUMN "html_length" integer;

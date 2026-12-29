@@ -68,6 +68,23 @@ describe('frame version history', () => {
     expect(full.html).toBe(DOC_A)
   })
 
+  it('lists Unicode characters the same way for new and legacy versions', async () => {
+    const html = DOC_A.replace('Alpha', '🌍漢字 e\u0301👋🏽')
+    const frame = await newFrame('Unicode', html)
+    await client.patch(`/api/frames/${frame.id}`, { html: DOC_B })
+    const [version] = await versionsOf(client, frame.id)
+    const length = [...html].length
+    expect(version!.htmlBytes).toBe(length)
+    expect(await server.sql(`select html_length from frame_versions where id = '${version!.id}'`)).toEqual([
+      { html_length: length },
+    ])
+
+    await server.sql(`update frame_versions set html_length = null where id = '${version!.id}'`)
+    const restored = await client.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)
+    expect(await restored.json()).toMatchObject({ frame: { html } })
+    expect((await versionsOf(client, frame.id)).map((v) => v.htmlBytes)).toEqual([DOC_B.length, length])
+  })
+
   it('folds a burst of tweaks into one version and opens a new one on the next redesign', async () => {
     const frame = await newFrame('tweaks', DOC_A)
     await client.patch(`/api/frames/${frame.id}`, { html: DOC_B })
@@ -139,6 +156,9 @@ describe('frame version history', () => {
     const [version] = await versionsOf(client, frame.id)
     const other = await newFrame('other', DOC_C)
 
+    const anonymous = new Client(server)
+    expect((await anonymous.get(`/api/frames/${frame.id}/versions`)).status).toBe(401)
+    expect((await anonymous.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)).status).toBe(401)
     const stranger = await new Client(server).signUp('stranger@test.dev', 'Sam')
     expect((await stranger.get(`/api/frames/${frame.id}/versions`)).status).toBe(403)
     expect((await stranger.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)).status).toBe(403)

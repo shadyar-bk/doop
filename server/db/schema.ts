@@ -429,6 +429,8 @@ export const frameVersions = pgTable(
     frameId: text('frame_id').notNull(),
     canvasId: text('canvas_id').notNull(),
     html: text('html').notNull(),
+    /** PostgreSQL length(html), absent on older versions and pinned approvals. */
+    htmlLength: integer('html_length'),
     width: doublePrecision('width').notNull(),
     height: doublePrecision('height').notNull(),
     savedAt: bigint('saved_at', { mode: 'number' }).notNull(),
