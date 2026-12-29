@@ -76,7 +76,7 @@ function request(body: object, id = 'w') {
     body,
   } as unknown as Request
   return new Promise<{ status: number; body: unknown }>((resolve, reject) => {
-    const res = {
+    const response = {
       locals: { writes: transaction },
       statusCode: 200,
       status(code: number) {
@@ -88,7 +88,8 @@ function request(body: object, id = 'w') {
         resolve({ status: this.statusCode, body })
         return this
       },
-    } as unknown as Response
+    }
+    const res = response as unknown as Response
     transaction.run(() =>
       workspacesRouter(req, res, (error) => undoRequest(error, req, res, (err) => notSaved(err, req, res, reject))),
     )
