@@ -21,6 +21,40 @@ beforeAll(async () => {
 
 afterAll(() => server?.stop())
 
+it('only acknowledges a successful stack write when requested, otherwise returns the frames', async () => {
+  const owner = await new Client(server).signUp('stack@test.dev', 'Stack Owner')
+  const canvas: Canvas = await (await owner.post('/api/canvases', { name: 'Stack' })).json()
+  const base = `/api/canvases/${canvas.id}`
+  const first: Frame = await (await owner.post(`${base}/frames`, { name: 'First', html: '<p>First</p>' })).json()
+  const second: Frame = await (await owner.post(`${base}/frames`, { name: 'Second', html: '<p>Second</p>' })).json()
+  const stack = `${base}/stack`
+  const one = [{ id: first.id, z: 1 }]
+  for (const body of [{ frames: one }, { frames: one, ack: 'true' }]) {
+    const legacy = await owner.put(stack, body)
+    expect(legacy.status).toBe(200)
+    expect(await legacy.json()).toMatchObject([{ id: first.id, z: 1, html: first.html }])
+  }
+
+  const frames = [
+    { id: second.id, z: 2 },
+    { id: first.id, z: 3 },
+  ]
+  const saved = await owner.put(stack, { frames, ack: true })
+  expect(saved.status).toBe(200)
+  expect(await saved.json()).toEqual({ ok: true })
+
+  const other = await new Client(server).signUp('other-stack@test.dev', 'Other')
+  expect((await other.put(stack, { frames: one, ack: true })).status).toBe(403)
+  const invalid = await owner.put(stack, { frames: [{ id: first.id, z: '4' }], ack: true })
+  expect(invalid.status).toBe(400)
+  expect(await invalid.json()).toEqual({ error: 'frames must be a list of { id, z }' })
+  const missing = await owner.put(stack, { frames: [...one, { id: 'gone', z: 0 }], ack: true })
+  expect(missing.status).toBe(404)
+  expect(await missing.json()).toEqual({ error: 'frame not found' })
+  const loaded: Canvas = await (await owner.get(base)).json()
+  expect(loaded.frames).toMatchObject(frames)
+})
+
 describe('frame lock', () => {
   let owner: Client
   beforeAll(async () => {

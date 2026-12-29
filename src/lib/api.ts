@@ -1149,9 +1149,12 @@ export const api = {
       () => !visit.disposed,
     )
   },
-  /* several frames' stacking order at once, all or nothing */
+  /* Layers already applied the order locally. Older servers still answer with the frames. */
   restackFrames: (canvasId: string, frames: StackWrite[]) =>
-    req<Frame[]>(`/api/canvases/${canvasId}/stack`, { method: 'PUT', body: JSON.stringify({ frames }) }),
+    req<{ ok: true } | Frame[]>(`/api/canvases/${canvasId}/stack`, {
+      method: 'PUT',
+      body: JSON.stringify({ frames, ack: true }),
+    }),
   deleteFrame: (frameId: string, expectedUpdatedAt?: number) =>
     req('/api/frames/' + frameId, { method: 'DELETE', body: JSON.stringify({ expectedUpdatedAt, actor: actor() }) }),
   /* a frame's status: one of its canvas's frame statuses (shared/frameStatuses.ts) */
