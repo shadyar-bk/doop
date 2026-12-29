@@ -103,7 +103,14 @@ function Avatar({
       {...props}
     >
       {photo ? (
-        <img src={photo} alt="" draggable={false} className="size-full object-cover" onError={() => setFailed(photo)} />
+        <img
+          src={photo}
+          loading={stacked ? 'lazy' : undefined}
+          alt=""
+          draggable={false}
+          className="size-full object-cover"
+          onError={() => setFailed(photo)}
+        />
       ) : (
         (children ??
         (kind === 'agent' ? <AgentIcon name={name} brand={brand} size={Math.round(size * 0.58)} /> : initials(name)))

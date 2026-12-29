@@ -21,6 +21,7 @@ it('shows the photo in place of the initials, and the initials when it fails', a
   await act(async () => root.render(<Avatar name="Alice Avatar" image="/a/one.png" color="#f00" />))
   const img = container.querySelector('img')!
   expect(img.getAttribute('src')).toBe('/a/one.png')
+  expect(img.getAttribute('loading')).not.toBe('lazy')
   expect(container.textContent).toBe('')
   /* the tint is for letters; a photo fills the disc */
   expect(container.querySelector<HTMLElement>('[data-slot="avatar"]')!.style.background).toBe('')
@@ -32,6 +33,14 @@ it('shows the photo in place of the initials, and the initials when it fails', a
   /* a different photo gets its own try */
   await act(async () => root.render(<Avatar name="Alice Avatar" image="/a/two.png" color="#f00" />))
   expect(container.querySelector('img')?.getAttribute('src')).toBe('/a/two.png')
+})
+
+it('defers stacked photos and still shows initials on failure', async () => {
+  await act(async () => root.render(<AvatarStack people={[{ id: '1', name: 'Bob Avatar', image: '/a/bob.png' }]} />))
+  const img = container.querySelector('img')!
+  expect(img.getAttribute('loading')).toBe('lazy')
+  await act(async () => img.dispatchEvent(new Event('error')))
+  expect(container.textContent).toBe('BA')
 })
 
 it('keeps initials for agents, overflow discs and people without a photo', async () => {
