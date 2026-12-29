@@ -68,6 +68,14 @@ afterAll(async () => {
 const status = (agent: McpClient, text: string, name = 'Claude') =>
   agent.callTool({ name: 'set_status', arguments: { canvas_id: canvasId, status: text, agent_name: name } })
 
+it('requires a session and validates desktop tabs even when idle', async () => {
+  const path = '/api/desktop/working-canvases'
+  expect((await new Client(server).post(path, { canvasIds: [canvasId] })).status).toBe(401)
+  expect((await owner.post(path, { canvasIds: [1] })).status).toBe(400)
+  expect((await owner.post(path, { canvasIds: Array(101).fill(canvasId) })).status).toBe(400)
+  expect(await (await owner.post(path, { canvasIds: [canvasId] })).json()).toEqual([])
+})
+
 it('reports working tabs only while a visible canvas has an agent with a status', async () => {
   const agent = await connect(ownerKey)
   const id = (await (await owner.post('/api/canvases', { name: 'Private' })).json()).id

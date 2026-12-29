@@ -52,7 +52,7 @@ import { readActorStreams, actorFrameGrant, isActorCanvas, noteActorTicket } fro
 import { actorCanvasReady } from '../actorLoad.ts'
 import * as userEvents from '../userEvents.ts'
 import { userActor, requireCanvas, ROLE_DENIED } from '../middleware/canvasAccess.ts'
-import { agentsInRoom } from '../realtime/presence.ts'
+import { agentsInRoom, hasAnyAgentPresence } from '../realtime/presence.ts'
 import { joinMark } from '../realtime/access.ts'
 import { loadActorTicket, loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
@@ -120,6 +120,12 @@ export function mountCanvasRoutes(app: express.Express): void {
     const ids: unknown = req.body?.canvasIds
     if (!Array.isArray(ids) || ids.length > 100 || !ids.every((id) => typeof id === 'string')) {
       res.status(400).json({ error: 'Expected up to 100 canvas IDs' })
+      return
+    }
+    /* Only skip access reads when idle everywhere. A shortcut based on the
+       requested IDs could reveal activity on a private canvas through timing. */
+    if (!hasAnyAgentPresence()) {
+      res.json([])
       return
     }
     const visible = await canvasesAllowing(req.user!.id, ids)
