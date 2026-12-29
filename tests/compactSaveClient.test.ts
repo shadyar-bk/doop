@@ -40,6 +40,35 @@ afterEach(() => {
 
 const { html: _html, ...meta } = frame
 
+it('reuses only the document sent with this save, and accepts whole or missing HTML', async () => {
+  editorSession().references.clear()
+  const html = '<p>Edited ✨</p>'.repeat(50)
+  const rewritten = { ...frame, html: '<p>Stored</p>' }
+  answers = [
+    () => Response.json({ ...meta, htmlEdit: htmlEdit(html, html) }),
+    () => Response.json(rewritten),
+    () => Response.json(meta),
+  ]
+  expect(await api.updateFrame(frame.id, { html })).toEqual({ ...meta, html })
+  expect(bodies[0]).toMatchObject({ html, framePatch: 1 })
+  expect(await api.updateFrame(frame.id, { html })).toEqual(rewritten)
+  expect(await api.updateFrame(frame.id, { html })).toEqual(meta)
+})
+
+it('does not resend a whole save on a lost reply or a compact-save refusal', async () => {
+  editorSession().references.clear()
+  const html = '<p>Edited</p>'.repeat(50)
+  answers = [
+    () => {
+      throw new TypeError('connection lost')
+    },
+    () => Response.json({ error: SEND_WHOLE }, { status: 422 }),
+  ]
+  await expect(api.updateFrame(frame.id, { html })).rejects.toThrow('connection lost')
+  await expect(api.updateFrame(frame.id, { html })).rejects.toMatchObject({ status: 422 })
+  expect(bodies).toHaveLength(2)
+})
+
 it('sends the instances an edit left alone as their references', async () => {
   const stored = edited.replace('<p>', '<p data-doop-id="xyz789">')
   answers = [() => Response.json({ ...meta, updatedAt: 6, htmlEdit: htmlEdit(edited, stored) })]

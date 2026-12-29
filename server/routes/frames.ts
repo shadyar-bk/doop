@@ -17,6 +17,7 @@ import { carriesHtml, frameMeta, loadedHtmlLength } from '../frameHtml.ts'
 import { receivedDocument } from '../framePatch.ts'
 import { versionAsShown } from '../frameRestore.ts'
 import { SEND_WHOLE, htmlEdit } from '../../shared/compactSave.ts'
+import { COMPOSES_HEADER } from '../../shared/frameCompose.ts'
 import { userActor, requireCanvas, requireFrame, versionCheck } from '../middleware/canvasAccess.ts'
 import { loadNewFramePage, loadStackFrames } from '../middleware/canvasLoading.ts'
 
@@ -138,6 +139,17 @@ export function mountFrameEditRoutes(app: express.Express): void {
     if (!frame) return res.status(404).json({ error: 'frame not found' })
     if (document !== undefined && carriesHtml(frame))
       return res.json({ ...frameMeta(frame), htmlEdit: htmlEdit(document, frame.html) })
+    /* A composing browser can reuse the source it just sent. If the server changed it,
+       answer with the whole frame as usual. */
+    if (
+      !requestId &&
+      body.framePatch === 1 &&
+      patch.html !== undefined &&
+      req.get(COMPOSES_HEADER) &&
+      carriesHtml(frame) &&
+      frame.html === patch.html
+    )
+      return res.json({ ...frameMeta(frame), htmlEdit: { start: 0, end: 0, text: '' } })
     res.json(frame)
   })
 }
