@@ -83,16 +83,17 @@ async function fetchServerDefault(): Promise<Locale | null> {
   }
 }
 
-/** Settles the language before React mounts: the browser's own pick when it
- *  has one, otherwise the server's default (one short request), otherwise
- *  English. Then follows picks made in other tabs. */
+/** Settle the language before React mounts. A saved pick wins. Older servers
+ *  and separately served clients still get the default through the API. */
 export async function initLocale(): Promise<void> {
   window.addEventListener('storage', (event) => {
     if (event.key !== null && event.key !== LOCALE_STORAGE_KEY) return
     picked = undefined
     notify()
   })
-  if (!getPicked()) serverDefault = (await fetchServerDefault()) ?? FALLBACK_LOCALE
+  const locale = document.head.querySelector<HTMLMetaElement>('meta[name="doop-locale"]')?.content
+  if (isLocale(locale)) serverDefault = locale
+  else if (!getPicked()) serverDefault = (await fetchServerDefault()) ?? FALLBACK_LOCALE
   snapshot = null
   mark()
 }

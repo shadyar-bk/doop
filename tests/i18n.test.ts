@@ -32,6 +32,7 @@ beforeEach(async () => {
   i18n = await import('../src/lib/i18n')
 })
 afterEach(() => {
+  document.head.querySelector('meta[name="doop-locale"]')?.remove()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -114,6 +115,43 @@ describe('translateIn', () => {
 })
 
 describe('locale', () => {
+  function pageDefault(locale: string) {
+    const meta = document.createElement('meta')
+    meta.name = 'doop-locale'
+    meta.content = locale
+    document.head.append(meta)
+  }
+
+  it('renders in the language supplied with the page without a request or a saved pick', async () => {
+    pageDefault('zh-CN')
+    serverSays({ defaultLocale: 'en' })
+    await i18n.initLocale()
+    expect(fetch).not.toHaveBeenCalled()
+    expect(document.documentElement.lang).toBe('zh-CN')
+    expect(i18n.t('shell.logOut')).toBe('退出登录')
+    expect(store.has('doop-locale')).toBe(false)
+  })
+
+  it('keeps a saved pick until another tab clears it, then uses the page default', async () => {
+    store.set('doop-locale', 'ru')
+    pageDefault('pt-BR')
+    serverSays({ defaultLocale: 'en' })
+    await i18n.initLocale()
+    expect(document.documentElement.lang).toBe('ru')
+    store.clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: 'doop-locale' }))
+    expect(i18n.getLocale()).toBe('pt-BR')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('asks the server when the page default is unsupported', async () => {
+    pageDefault('unknown')
+    serverSays({ defaultLocale: 'ru' })
+    await i18n.initLocale()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(i18n.getLocale()).toBe('ru')
+  })
+
   it("uses the server's default until this browser picks a language", async () => {
     serverSays({ defaultLocale: 'pt-BR' })
     await i18n.initLocale()

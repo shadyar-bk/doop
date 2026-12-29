@@ -22,23 +22,33 @@ export function mountStaticRoutes(app: express.Express): void {
   /* production: serve the built client */
   if (env.isProduction) {
     const dist = path.join(process.cwd(), 'dist')
+    /* The validated deployment default is public. Include it in the first
+       response so the client can render without waiting for /api/locale-config. */
+    let index: string | undefined
+    const sendIndex: express.RequestHandler = (req, res) => {
+      index ??= readFileSync(path.join(dist, 'index.html'), 'utf8').replace(
+        '</head>',
+        `<meta name="doop-locale" content="${env.DEFAULT_LOCALE}"></head>`,
+      )
+      let html = index
+      /* Safari reads the Smart App Banner before React mounts. Keep each
+         canvas link out of the shared document. */
+      const { canvasId } = req.params
+      if (typeof canvasId === 'string') {
+        const content = canvasAppBanner(canvasId, new URL(env.BETTER_AUTH_URL).origin)
+        html = html.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`)
+      }
+      res.set('Cache-Control', 'public, max-age=0').type('html').send(html)
+    }
+    /* Handle direct index requests before static middleware serves the raw file. */
+    app.get(['/', '/index.html'], sendIndex)
     /* Vite gives every asset a content hash. Keep the rest of dist revalidated. */
     app.use('/assets', express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }))
     app.use(express.static(dist))
     /* a missing bundle or source map is a 404, not the app shell: HTML served
        as a .js or .map breaks module loads and source map resolution */
     app.get('/assets/{*splat}', (_req, res) => res.sendStatus(404))
-    /* Safari reads Smart App Banners from the initial document, before React
-       mounts. The native app checks the canvas link against its signed-in server. */
-    let canvasIndex: string | undefined
-    app.get('/c/:canvasId', (req, res) => {
-      canvasIndex ??= readFileSync(path.join(dist, 'index.html'), 'utf8')
-      const content = canvasAppBanner(req.params.canvasId, new URL(env.BETTER_AUTH_URL).origin)
-      res
-        .type('html')
-        .send(canvasIndex.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`))
-    })
-    /* `root`: Express 5 refuses a file under a dot folder, and only the part below the root is checked */
-    app.get('/{*splat}', (_req, res) => res.sendFile('index.html', { root: dist }))
+    app.get('/c/:canvasId', sendIndex)
+    app.get('/{*splat}', sendIndex)
   }
 }
