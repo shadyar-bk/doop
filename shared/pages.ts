@@ -128,13 +128,36 @@ export function libraryLandingPageId(
   canvas: Pick<Canvas, 'id' | 'pages' | 'frames' | 'components'>,
   publishedIds: readonly string[],
 ): string | undefined {
+  if (!publishedIds.length || !canvas.components?.length) return undefined
   const mains = new Map<string, number>()
-  for (const def of canvas.components ?? []) {
-    if (!def.mainFrameId || !publishedIds.includes(def.id)) continue
-    const frame = canvas.frames.find((candidate) => candidate.id === def.mainFrameId)
-    if (!frame) continue
-    const pageId = framePageId(canvas, frame)
-    mains.set(pageId, (mains.get(pageId) ?? 0) + 1)
+  // With only a few definitions, direct lookups cost less than building two indexes.
+  if (canvas.components.length <= 4) {
+    for (const { id, mainFrameId } of canvas.components) {
+      if (!mainFrameId || !publishedIds.includes(id)) continue
+      const frame = canvas.frames.find((candidate) => candidate.id === mainFrameId)
+      if (!frame) continue
+      const pageId = framePageId(canvas, frame)
+      mains.set(pageId, (mains.get(pageId) ?? 0) + 1)
+    }
+  } else {
+    const published = new Set(publishedIds)
+    const pending = new Map<string, number>()
+    for (const { id, mainFrameId } of canvas.components) {
+      if (!mainFrameId || !published.has(id)) continue
+      pending.set(mainFrameId, (pending.get(mainFrameId) ?? 0) + 1)
+    }
+    if (!pending.size) return undefined
+
+    for (const frame of canvas.frames) {
+      const id = frame.id
+      const count = pending.get(id)
+      if (!count) continue
+      const pageId = framePageId(canvas, frame)
+      mains.set(pageId, (mains.get(pageId) ?? 0) + count)
+      // Count shared mains on the first matching frame only.
+      pending.delete(id)
+      if (!pending.size) break
+    }
   }
   let best: CanvasPageInfo | undefined
   for (const page of canvasPages(canvas)) {

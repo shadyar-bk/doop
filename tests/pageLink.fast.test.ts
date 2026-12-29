@@ -165,6 +165,45 @@ describe('the page a library canvas opens on', () => {
     expect(libraryLandingPageId(subject, ['A'])).toBe('first')
   })
 
+  it('counts each component sharing a main once, on the first matching frame', () => {
+    const subject = canvas({
+      frames: [frame('shared', 'second'), frame('shared', 'parts'), frame('button', 'parts')],
+      components: [
+        def('A', 'shared'),
+        def('B', 'shared'),
+        def('C', 'button'),
+        def('Private', 'button'),
+        def('Lost', 'deleted'),
+      ],
+    })
+    expect(libraryLandingPageId(subject, ['A', 'B', 'C', 'C', 'Lost'])).toBe('second')
+    expect(libraryLandingPageId(subject, ['A', 'C'])).toBe('parts')
+  })
+
+  it('breaks ties in page order even when mains appear in reverse order', () => {
+    const subject = canvas({
+      frames: [frame('draft', 'second'), frame('legacy')],
+      components: [def('A', 'draft'), def('B', 'legacy'), def('C', null), def('D', null), def('E', null)],
+    })
+    expect(libraryLandingPageId(subject, ['A', 'B', 'C', 'D', 'E'])).toBe('first')
+    expect(libraryLandingPageId({ ...subject, pages: undefined }, ['B'])).toBe('c:page1')
+  })
+
+  it('scans frames once and stops as soon as all published mains are found', () => {
+    const reads: string[] = []
+    const frames = ['a', 'b', 'c', 'd', 'e', 'unused'].map((id) => ({
+      ...frame(id),
+      get id() {
+        reads.push(id)
+        return id
+      },
+    }))
+    const ids = ['e', 'd', 'c', 'b', 'a']
+    const subject = canvas({ frames, components: ids.map((id) => def(id, id)) })
+    expect(libraryLandingPageId(subject, ids)).toBe('first')
+    expect(reads).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+
   it('is nothing when no published component has a main frame', () => {
     const subject = canvas({ components: [def('Linked', null), def('Lost', 'deleted'), def('Private', 'button')] })
     expect(libraryLandingPageId(subject, ['Linked', 'Lost'])).toBeUndefined()
