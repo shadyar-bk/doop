@@ -1,5 +1,5 @@
 import { elementIdSelector } from '../../../shared/elementId'
-import type { StackWrite } from '../../../shared/frameStack'
+import { byStack, type StackWrite } from '../../../shared/frameStack'
 import { canvasPages } from '../../../shared/pages'
 import type { Frame } from '../../../shared/types'
 import { api } from '../api'
@@ -61,21 +61,48 @@ export async function saveLayerName(frameId: string, selector: string, name: str
   }
 }
 
+/* A stable sort alone cannot undo a move between frames with the same
+   z and creation time: its input is already in the new order. */
+export function stackTies(frames: readonly Frame[], writes: StackWrite[]) {
+  let changed: Set<string> | undefined
+  let ties: Map<string, number> | undefined
+  for (let start = 0; start < frames.length;) {
+    let end = start + 1
+    while (end < frames.length && byStack(frames[start]!, frames[end]!) === 0) end++
+    if (end > start + 1) {
+      changed ??= new Set(writes.map((w) => w.id))
+      const group = frames.slice(start, end)
+      if (group.some((f) => changed!.has(f.id))) {
+        ties ??= new Map()
+        for (let i = start; i < end; i++) ties.set(frames[i]!.id, i)
+      }
+    }
+    start = end
+  }
+  return ties
+}
+
 /** Write a stacking order: locally at once, then to the server as one
  *  request; a refusal puts every frame back, so the order is never half
  *  changed. Rejects with the server's error after rolling back. */
-export async function saveStack(canvasId: string, before: StackWrite[], after: StackWrite[]) {
+export async function saveStack(
+  canvasId: string,
+  before: StackWrite[],
+  after: StackWrite[],
+  tieOrder?: ReadonlyMap<string, number>,
+) {
   const session = editorSession()
-  const set = (writes: StackWrite[]) => {
+  const original = useStore.getState().canvas?.frames
+  const set = (writes: StackWrite[], ties?: ReadonlyMap<string, number>) => {
     const s = useStore.getState()
     if (session.disposed || s.canvas?.id !== canvasId) return
-    for (const { id, z } of writes) s.patchFrameLocal(id, { z })
+    if (writes.length) s.patchFramesLocal(Object.fromEntries(writes.map(({ id, z }) => [id, { z }])), undefined, ties)
   }
-  set(after)
+  set(after, tieOrder)
   try {
     await api.restackFrames(canvasId, after)
   } catch (err) {
-    set(before)
+    set(before, original && stackTies(original, before))
     throw err
   }
 }
@@ -87,6 +114,11 @@ function remapId(oldId: string, newId: string) {
     if (e.type === 'group' || e.type === 'transfer') e.entries.forEach(visit)
     else if (e.type === 'stack') {
       for (const w of [...e.before, ...e.after]) if (w.id === oldId) w.id = newId
+      const rank = e.ties?.get(oldId)
+      if (e.ties && rank !== undefined) {
+        e.ties.delete(oldId)
+        e.ties.set(newId, rank)
+      }
     } else if (e.type !== 'pages' && e.type !== 'guide' && e.type !== 'page-background' && e.frameId === oldId)
       e.frameId = newId
   }
@@ -163,7 +195,7 @@ function expectedVersion(e: { frameId: string; version?: number }, guarded: bool
 export async function applyStack(e: Command<'stack'>, direction: Direction) {
   const forward = direction === 'redo'
   if (useStore.getState().canvas?.id !== e.canvasId) throw new Error('ClientCanvas changed')
-  await saveStack(e.canvasId, forward ? e.before : e.after, forward ? e.after : e.before)
+  await saveStack(e.canvasId, forward ? e.before : e.after, forward ? e.after : e.before, forward ? undefined : e.ties)
 }
 
 export async function applyLayerName(e: Command<'layer-name'>, direction: Direction) {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, Frame } from '../shared/types'
@@ -32,7 +32,7 @@ vi.mock('../src/lib/frameBridge', () => ({
 }))
 
 const { useStore } = await import('../src/lib/store')
-const { undo } = await import('../src/lib/history')
+const { clearHistory, redo, saveStack, undo } = await import('../src/lib/history')
 const { LayersPanel } = await import('../src/components/LayersPanel')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
@@ -237,6 +237,77 @@ describe('LayersPanel stacking', () => {
     })
     expect(stack()).toEqual(['f1', 'f2', 's1'])
     expect(restackFrames).not.toHaveBeenCalled()
+  })
+
+  it('publishes only the finished order on a move, undo and redo, even for exact ties', async () => {
+    act(() => {
+      useStore.getState().patchFramesLocal({
+        f1: { z: 9, createdAt: 1, hidden: true },
+        f2: { z: 9, createdAt: 1 },
+        s1: { z: 9, createdAt: 1 },
+      })
+    })
+    const orders: string[][] = []
+    const stop = useStore.subscribe(({ canvas }, previous) => {
+      if (canvas && canvas.frames !== previous.canvas?.frames) orders.push(canvas.frames.map((f) => f.id))
+    })
+    onTestFinished(stop)
+    dragRow('f1', 's1', 26)
+    expect(listed()).toEqual(['s1', 'f1', 'f2'])
+    await act(undo)
+    expect(listed()).toEqual(['s1', 'f2', 'f1'])
+    await act(redo)
+    expect(listed()).toEqual(['s1', 'f1', 'f2'])
+    expect(orders).toEqual([
+      ['f2', 'f1', 's1'],
+      ['f1', 'f2', 's1'],
+      ['f2', 'f1', 's1'],
+    ])
+    expect(useStore.getState().canvas?.frames.find((f) => f.id === 'f1')?.hidden).toBe(true)
+  })
+
+  it('returns one moved frame to its place among untouched ties', async () => {
+    act(() => useStore.getState().patchFrameLocal('f2', { createdAt: 1 }))
+    dragRow('f1', 's1', 2)
+    expect(stack()).toEqual(['f2', 's1', 'f1'])
+    expect(restackFrames.mock.calls[0]?.[1]).toHaveLength(1)
+    await act(undo)
+    expect(stack()).toEqual(['f1', 'f2', 's1'])
+  })
+
+  it('restores exact ties in one update on disconnect, keeping changes made while saving', async () => {
+    const before = ['f2', 'f1', 's1'].map((id) => ({ id, z: 9 }))
+    const after = before.map(({ id }, z) => ({ id, z }))
+    act(() => {
+      useStore.getState().patchFramesLocal(Object.fromEntries(before.map(({ id, z }) => [id, { z, createdAt: 1 }])))
+    })
+    restackFrames.mockRejectedValueOnce(new Error('offline'))
+    const changed = vi.fn()
+    const stop = useStore.subscribe(changed)
+    onTestFinished(stop)
+    await act(async () => {
+      const saving = saveStack('c1', before, after)
+      const moved = stack()
+      const updates = changed.mock.calls.length
+      useStore.getState().patchFrameLocal('f1', { hidden: true })
+      changed.mockClear()
+      await expect(saving).rejects.toThrow('offline')
+      expect(moved).toEqual(['f2', 'f1', 's1'])
+      expect(updates).toBe(1)
+      expect(changed).toHaveBeenCalledOnce()
+    })
+    expect(stack()).toEqual(['f1', 'f2', 's1'])
+    expect(useStore.getState().canvas?.frames[0]?.hidden).toBe(true)
+  })
+
+  it('ignores a late failure after leaving the editor', async () => {
+    restackFrames.mockRejectedValueOnce(new Error('offline'))
+    await act(async () => {
+      const saving = saveStack('c1', [{ id: 'f1', z: 1 }], [{ id: 'f1', z: 4 }])
+      clearHistory()
+      await expect(saving).rejects.toThrow('offline')
+    })
+    expect(stack()).toEqual(['f2', 's1', 'f1'])
   })
 
   it('puts the whole order back when a renumbering save fails', async () => {

@@ -5,7 +5,7 @@ import type { FrameStatus } from '../../shared/frameStatuses'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
 import { editorOpeningSearch } from './editorSession'
-import { sortByStack } from '../../shared/frameStack'
+import { byStack, sortByStack } from '../../shared/frameStack'
 import type { Mentionable } from '../../shared/personMentions'
 import { sourceOf, type SharedComponent } from '../../shared/frameCompose'
 import type { DesignToken } from '../../shared/designTokens'
@@ -310,7 +310,11 @@ export interface State {
   patchFrameLocal(frameId: string, patch: Partial<Frame>): void
   /** several frames patched (keyed by id) and, when given, the snap guides set, in one store
    *  update: a drag step moves its whole group without every subscriber checking once per frame */
-  patchFramesLocal(patches: Readonly<Record<string, Partial<Frame>>>, snapGuides?: SnapGuide[]): void
+  patchFramesLocal(
+    patches: Readonly<Record<string, Partial<Frame>>>,
+    snapGuides?: SnapGuide[],
+    tieOrder?: ReadonlyMap<string, number>,
+  ): void
   removeFrame(frameId: string): void
   renameCanvasLocal(name: string): void
   /** the canvas's print color map, as the room or a save left it */
@@ -904,7 +908,7 @@ export const useStore = create<State>((set, get) => ({
       }
     }),
   patchFrameLocal: (frameId, patch) => get().patchFramesLocal({ [frameId]: patch }),
-  patchFramesLocal: (patches, snapGuides) =>
+  patchFramesLocal: (patches, snapGuides, tieOrder) =>
     set((s) => {
       /* no guides before and none now keeps the array, so the guide layer does not render again */
       const guides = snapGuides && (snapGuides.length || s.snapGuides.length) ? { snapGuides } : {}
@@ -921,7 +925,11 @@ export const useStore = create<State>((set, get) => ({
         return local ? { ...f, ...local } : f
       })
       const restack = Object.values(patches).some((patch) => 'z' in patch)
-      return { canvas: { ...canvas, frames: restack ? sortByStack(frames) : frames }, ...guides }
+      if (restack) {
+        const rank = (f: Frame) => tieOrder?.get(f.id) ?? Number.MAX_SAFE_INTEGER
+        frames.sort(tieOrder ? (a, b) => byStack(a, b) || rank(a) - rank(b) : byStack)
+      }
+      return { canvas: { ...canvas, frames }, ...guides }
     }),
   removeFrame: (frameId) =>
     set((s) => {

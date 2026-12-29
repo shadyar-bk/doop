@@ -3,7 +3,7 @@ import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
 import { samePages } from '../../shared/pages'
-import { relinkHistory } from './history/frameCommands'
+import { relinkHistory, stackTies } from './history/frameCommands'
 import type { CanvasGuide, CanvasPageInfo, Frame, WireFrame } from '../../shared/types'
 import type { Entry, Patch, Recreation, Snapshot, Direction } from './history/entries'
 import { apply, PrerequisiteFailed, recreateFailed, recreates } from './history/replay'
@@ -105,7 +105,9 @@ export function recordLayerName(
 
 /** Frames restacked together: one undo step, saved as one request. */
 export function recordStack(canvasId: string, before: StackWrite[], after: StackWrite[]) {
-  if (after.length) push({ type: 'stack', canvasId, before, after })
+  if (!after.length) return
+  const ties = stackTies(useStore.getState().canvas?.frames ?? [], before)
+  push({ type: 'stack', canvasId, before, after, ties })
 }
 
 export type FrameUpdate = { frameId: string; before: Patch; after: Patch }
