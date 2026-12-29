@@ -2,7 +2,12 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { PGlite } from '@electric-sql/pglite'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
-import { canvasIdsOpenToEdit, readCanvasesReaching, workspaceCanvasIds } from '../server/accessReads.ts'
+import {
+  canvasIdsOpenToEdit,
+  readCanvasesReaching,
+  readListedFrames,
+  workspaceCanvasIds,
+} from '../server/accessReads.ts'
 
 /**
  * The canvas lists find their rows through the `canvases` indexes on owner, workspace and link
@@ -100,5 +105,54 @@ describe('the canvas lists', () => {
   it("find a workspace's canvases by the workspace index", async () => {
     expect(await workspaceCanvasIds('studio')).toEqual(['in-studio'])
     expect(await planOf(() => workspaceCanvasIds('studio'))).toMatch(/Index Cond: \(+workspace_id = /)
+  })
+})
+
+describe('stored dashboard previews', () => {
+  beforeAll(async () => {
+    await client().exec(`
+      insert into canvases (id, name, owner_id, created_at, updated_at, preview_frame_id, thumbnail_frame_id)
+        select id, id, 'previews', 1, 1, id, case when id = 'manual' then id end
+        from (values ('wide'), ('tall'), ('skip'), ('manual'), ('current'), ('alone')) as c(id);
+      insert into frames (id, canvas_id, name, x, y, width, height, html, created_at, updated_at, updated_by, page_id)
+        select id, id, id, 0, 0, case when id = 'current' then 400 else 900 end, 200, '', 1, 1, 'test',
+          case when id = 'tall' then 'home' end
+        from canvases where owner_id = 'previews';
+      insert into frames (id, canvas_id, name, x, y, width, height, html, created_at, updated_at, updated_by, page_id, hidden, demo)
+        select id, canvas_id, id, 0, 0, w, h, '', 1, 2, 'test', page, hidden, demo from (values
+          ('wide-1', 'wide', 480, 160, null, null, null),
+          ('wide-2', 'wide', 480, 160, null, null, null),
+          ('tall-1', 'tall', 160, 480, 'home', false, false),
+          ('other', 'skip', 400, 400, 'home', null, null),
+          ('hidden', 'skip', 400, 400, null, true, null),
+          ('demo', 'skip', 400, 400, null, null, true),
+          ('short', 'skip', 400, 159.9, null, null, null),
+          ('narrow', 'skip', 159.9, 400, null, null, null),
+          ('banner', 'skip', 480.1, 160, null, null, null),
+          ('strip', 'skip', 160, 480.1, null, null, null),
+          ('manual-1', 'manual', 400, 400, null, null, null),
+          ('current-1', 'current', 400, 400, null, null, null)
+        ) as f(id, canvas_id, w, h, page, hidden, demo)`)
+  })
+
+  it('returns just one ID per outdated preview with a suitable frame on the same page', async () => {
+    const listed = await readCanvasesReaching(person('previews'))
+    const frames = await readListedFrames(listed)
+    expect(frames.get('wide')).toEqual({ frameCount: 3, previewFrameId: 'wide', fitPreview: true, reviewPreview: true })
+    expect(frames.get('tall')?.reviewPreview).toBe(true)
+    expect(frames.get('skip')).toEqual({ frameCount: 8, previewFrameId: 'skip', fitPreview: true })
+    const lookup = logged.at(-1)!
+    const { rows } = await client().query(lookup.sql, lookup.params)
+    expect(rows).toHaveLength(2)
+  })
+
+  it('skips the candidate lookup for current, manual and single-frame previews', async () => {
+    const listed = await readCanvasesReaching(person('previews'))
+    logged.length = 0
+    const frames = await readListedFrames(listed.filter((c) => ['current', 'manual', 'alone'].includes(c.access.id)))
+    expect(logged).toHaveLength(2) // counts and stored previews
+    expect(frames.get('manual')).toEqual({ frameCount: 2, previewFrameId: 'manual', fitPreview: true })
+    expect(frames.get('current')).toEqual({ frameCount: 2, previewFrameId: 'current' })
+    expect(frames.get('alone')).toEqual({ frameCount: 1, previewFrameId: 'alone', fitPreview: true })
   })
 })
