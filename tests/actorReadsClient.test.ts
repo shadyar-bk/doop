@@ -631,7 +631,8 @@ it.each(['component', 'commit'])('shares frame lookups for a large %s change dur
   if (change === 'component')
     roomSays({ type: 'component', id: 'btn', component: null, actor: { name: 'x', kind: 'agent', color: '#000' } })
   else actor!.deliver(event(ids.map((id) => ({ id, change: 'updated', updatedAt: 2, htmlChanged: true }))))
-  expect(visits).toBeLessThan(5 * frames.length)
+  // Index each frame once. A component message also collects its matching ids.
+  expect(visits).toBeLessThanOrEqual(frames.length + (change === 'component' ? ids.length : 0))
   expect(heldReads[0]!.ids).toEqual(ids)
   actor!.deliver(answer(heldReads.shift()!))
   expect(htmlOf('f0')).toBe(html)
