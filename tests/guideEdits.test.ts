@@ -297,6 +297,98 @@ it('paints a restored page at once and lets an edit made meanwhile stand', async
   expect(background('second')).toBe('#3e3e3e')
 })
 
+function broadcastBackground(background: string) {
+  useStore.getState().setPages([{ ...pages[0]!, background }, pages[1]!])
+}
+
+it.each([
+  { reply: 'after queue', peer: '#222222' },
+  { reply: 'before queue', peer: '#222222' },
+  { reply: 'before peer', peer: '#222222' },
+  { reply: 'after queue', peer: undefined },
+  { reply: 'before queue', peer: undefined },
+])('rolls back to the confirmed color (first reply $reply, peer $peer)', async ({ reply, peer }) => {
+  const first = deferred()
+  const second = deferred()
+  api.setPageBackground.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const one = setPageBackground(canvas, 'first', '#111111')
+  await Promise.resolve()
+  broadcastBackground('#111111')
+  async function answer() {
+    expect(api.setPageBackground).toHaveBeenCalledTimes(1)
+    first.resolve([])
+    await one
+  }
+  if (reply === 'before peer') await answer()
+  if (peer) broadcastBackground(peer)
+  if (reply === 'before queue') await answer()
+  const two = setPageBackground(useStore.getState().canvas!, 'first', '#333333')
+  await Promise.resolve()
+  if (reply === 'after queue') await answer()
+  expect(background('first')).toBe('#333333')
+  second.reject(new Error('refused'))
+  await expect(two).rejects.toThrow('refused')
+  expect(api.setPageBackground.mock.calls.map((call) => call[2])).toEqual(['#111111', '#333333'])
+  expect(api.getCanvas).not.toHaveBeenCalled()
+  expect(background('first')).toBe(peer ?? '#111111')
+})
+
+it.each(['before', 'after'])('undo respects a teammate’s paint %s our first echo', async (when) => {
+  const first = deferred()
+  api.setPageBackground
+    .mockReturnValueOnce(first.promise)
+    .mockImplementationOnce(async () => broadcastBackground('#333333'))
+    .mockResolvedValue([])
+  const one = setPageBackground(canvas, 'first', '#111111')
+  await Promise.resolve()
+  if (when === 'before') broadcastBackground('#222222')
+  broadcastBackground('#111111')
+  if (when === 'after') broadcastBackground('#222222')
+  const two = setPageBackground(useStore.getState().canvas!, 'first', '#333333')
+  first.resolve([])
+  await Promise.all([one, two])
+  expect(background('first')).toBe('#333333')
+  await undo()
+  const previous = when === 'before' ? '#111111' : '#222222'
+  expect(background('first')).toBe(previous)
+  await undo()
+  const original = when === 'before' ? '#222222' : null
+  expect(background('first') ?? null).toBe(original)
+  expect(api.setPageBackground.mock.calls.map((call) => call[2])).toEqual(['#111111', '#333333', previous, original])
+  expect(api.getCanvas).not.toHaveBeenCalled()
+})
+
+it('ignores a local flow change carrying the pending color when its room echo is missing', async () => {
+  const first = deferred()
+  api.setPageBackground.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('refused'))
+  const one = setPageBackground(canvas, 'first', '#111111')
+  await Promise.resolve()
+  const flow = { ...pages[1]!, startFrameId: 'start' }
+  useStore.getState().setPages([{ ...pages[0]!, background: '#111111' }, flow], 'c')
+  useStore.getState().setPages([{ ...pages[0]!, background: '#222222' }, flow])
+  const two = setPageBackground(useStore.getState().canvas!, 'first', '#333333')
+  first.resolve([])
+  await one
+  await expect(two).rejects.toThrow('refused')
+  expect(useStore.getState().canvas?.pages).toEqual([{ ...pages[0], background: '#111111' }, flow])
+  expect(api.setPageBackground).toHaveBeenCalledTimes(2)
+})
+
+it('leaves a removed page out when its queued clear fails', async () => {
+  const first = deferred()
+  api.setPageBackground.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('removed'))
+  const one = setPageBackground(canvas, 'first', '#111111')
+  await Promise.resolve()
+  broadcastBackground('#111111')
+  const two = setPageBackground(useStore.getState().canvas!, 'first', null)
+  useStore.getState().setPages([pages[1]!])
+  first.resolve([])
+  await one
+  await expect(two).rejects.toThrow('removed')
+  expect(useStore.getState().canvas?.pages).toEqual([pages[1]])
+  expect(api.setPageBackground).toHaveBeenCalledTimes(2)
+})
+
 it('goes back to a teammate’s color that arrived between two of its own edits', async () => {
   const first = deferred<unknown[]>()
   api.setPageBackground.mockReturnValueOnce(first.promise).mockResolvedValue([])

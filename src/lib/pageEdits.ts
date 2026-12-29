@@ -3,7 +3,7 @@ import type { ClientCanvas, CanvasPageInfo } from '../../shared/types'
 import { canvasPages, framePageId, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
-import { useStore } from './store'
+import { pageBroadcastListeners, useStore } from './store'
 import { upsertRoomFrame } from './ws'
 import { pageBackground } from '../../shared/pageBackground'
 import { guidesLeaving, recordPageBackground, recordPageCopy, recordPages, recordUpdates } from './history'
@@ -138,12 +138,26 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
   const seq = ++queue.latest
   /* the canvas this save was made on is still open, under the same history */
   const { current } = mutation
+  /* The first room echo of this write fixes its undo color. Later room
+     updates still advance the rollback color while the reply is in flight. */
+  let echoedFrom: string | null | undefined
+  function onPages(canvasId: string, pages: CanvasPageInfo[]) {
+    if (canvasId !== canvas.id) return
+    const page = pages.find((p) => p.id === pageId)
+    if (!page) return
+    const confirmed = pageBackground(page)
+    if (confirmed === color && echoedFrom === undefined) echoedFrom = queue.saved
+    queue.saved = confirmed
+  }
   const task = queue.tail
-    .then(() => api.setPageBackground(canvas.id, pageId, color))
+    .then(() => {
+      pageBroadcastListeners.add(onPages)
+      return api.setPageBackground(canvas.id, pageId, color)
+    })
     .then(
       () => {
-        const from = queue.saved
-        queue.saved = color
+        const from = echoedFrom === undefined ? queue.saved : echoedFrom
+        if (echoedFrom === undefined) queue.saved = color
         if (current()) recordPageBackground(canvas.id, pageId, from, color)
       },
       (error: unknown) => {
@@ -157,6 +171,7 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
       },
     )
     .finally(() => {
+      pageBroadcastListeners.delete(onPages)
       if (queue.latest === seq) backgroundWrites.delete(key)
     })
   void mutation.track(task)

@@ -16,6 +16,7 @@ import type {
   AgentTask,
   ClientCanvas,
   CanvasGuide,
+  CanvasPageInfo,
   DesignDecision,
   ElementComment,
   Frame,
@@ -248,7 +249,7 @@ export interface State {
   /** `keepFollow`: the follow loop itself moving to its leader's page, so the
    *  follow stays on (any other page switch lets go, as a camera move does) */
   setActivePage(id: string, opts?: { keepFollow?: boolean }): void
-  setPages(pages: import('../../shared/types').CanvasPageInfo[], canvasId?: string): void
+  setPages(pages: CanvasPageInfo[], canvasId?: string): void
   /** paint one page locally (this client's own edit, before or after its save) */
   setPageBackgroundLocal(pageId: string, background: string | null): void
   pageBackgroundPreview: { canvasId: string; pageId: string; color: string } | null
@@ -517,6 +518,9 @@ function peerSnapshot<T>(current: Record<string, T>, id: string, value?: T) {
   return rest
 }
 
+/** A room echo can confirm a color already showing from an optimistic edit. */
+export const pageBroadcastListeners = new Set<(canvasId: string, pages: CanvasPageInfo[]) => void>()
+
 export const useStore = create<State>((set, get) => ({
   canvas: null,
   activePageId: null,
@@ -715,6 +719,10 @@ export const useStore = create<State>((set, get) => ({
         canvas.guides = canvas.guides.filter((g) => pages.some((p) => p.id === g.pageId))
       const selectedGuideId = canvas.guides?.some((g) => g.id === s.selectedGuideId) ? s.selectedGuideId : null
       const activePageId = pages.some((p) => p.id === s.activePageId) ? s.activePageId : pages[0]!.id
+      /** The room sends the full list. Local changes and replies pass their canvas id. */
+      if (canvasId === undefined) {
+        for (const listen of pageBroadcastListeners) listen(s.canvas.id, pages)
+      }
       return {
         canvas,
         activePageId,
