@@ -26,13 +26,27 @@ const legacy = {
 } satisfies Canvas
 beforeEach(() => useStore.getState().setCanvas(null))
 
+it('reuses the frame list when a page is renamed or recolored', () => {
+  const first = canvasPages(legacy)[0]!
+  useStore.getState().setCanvas({ ...legacy, frames: [{ ...legacy.frames[0]!, pageId: first.id }] })
+  const frames = useStore.getState().canvas!.frames
+  const renamed = { ...first, name: 'Renamed' }
+  useStore.getState().setPages([renamed])
+  expect(useStore.getState().canvas!.frames).toBe(frames)
+  useStore.getState().setPages([{ ...renamed, background: '#aaaaaa' }])
+  expect(useStore.getState().canvas!.frames).toBe(frames)
+})
+
 it('keeps legacy frames on their original page when pages are reordered', () => {
   const first = canvasPages(legacy)[0]!
-  useStore.getState().setCanvas(legacy)
+  const assigned = { ...legacy.frames[0]!, id: 'assigned', pageId: first.id }
+  useStore.getState().setCanvas({ ...legacy, frames: [...legacy.frames, assigned] })
+  const before = useStore.getState().canvas!.frames
   useStore.getState().setPages([{ id: 'new', name: 'New' }, first])
   const canvas = useStore.getState().canvas!
-  expect(pageFrames(canvas, first.id).map((f) => f.id)).toEqual(['old'])
+  expect(pageFrames(canvas, first.id).map((f) => f.id)).toEqual(['old', 'assigned'])
   expect(pageFrames(canvas, 'new')).toEqual([])
+  expect(canvas.frames[1]).toBe(before[1])
 })
 
 it('clears selection on page switches and follows frame navigation across pages', () => {

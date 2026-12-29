@@ -518,6 +518,9 @@ function peerSnapshot<T>(current: Record<string, T>, id: string, value?: T) {
   return rest
 }
 
+/** A room echo can confirm a color already showing from an optimistic edit. */
+export const pageBroadcastListeners = new Set<(canvasId: string, pages: CanvasPageInfo[]) => void>()
+
 export const useStore = create<State>((set, get) => ({
   canvas: null,
   activePageId: null,
@@ -719,12 +722,18 @@ export const useStore = create<State>((set, get) => ({
       if (!s.canvas || (canvasId !== undefined && s.canvas.id !== canvasId)) return {}
       noteRemovedPages(s.canvas, pages)
       const firstId = canvasPages(s.canvas)[0]!.id
-      const canvas = { ...s.canvas, pages, frames: s.canvas.frames.map((f) => ({ ...f, pageId: f.pageId ?? firstId })) }
+      const canvas = { ...s.canvas, pages }
+      if (canvas.frames.some((f) => f.pageId == null))
+        canvas.frames = canvas.frames.map((f) => (f.pageId == null ? { ...f, pageId: firstId } : f))
       /* a deleted page takes its guides with it, as it does on the server */
       if (canvas.guides?.some((g) => !pages.some((p) => p.id === g.pageId)))
         canvas.guides = canvas.guides.filter((g) => pages.some((p) => p.id === g.pageId))
       const selectedGuideId = canvas.guides?.some((g) => g.id === s.selectedGuideId) ? s.selectedGuideId : null
       const activePageId = pages.some((p) => p.id === s.activePageId) ? s.activePageId : pages[0]!.id
+      /** The room sends the full list. Local changes and replies pass their canvas id. */
+      if (canvasId === undefined) {
+        for (const listen of pageBroadcastListeners) listen(s.canvas.id, pages)
+      }
       return {
         canvas,
         activePageId,

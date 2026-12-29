@@ -473,6 +473,31 @@ it('keeps a duplicate retryable when its page cannot be restored on redo', async
   expect(api.createFrame).toHaveBeenCalledWith('c', expect.objectContaining({ pageId: 'copy' }))
 })
 
+it('keeps echoed copies and agent edits without scanning the source again for every copy', async () => {
+  async function sourceReads(count: number) {
+    const page = { id: 'copy', name: 'Exploration copy' }
+    const source = Array.from({ length: count }, (_, i) => ({ ...frame, id: 'source' + i }))
+    const frames = source.map((f, i) => ({ ...f, id: 'copy' + i, pageId: page.id }))
+    const reply = { page, pages: [...pages, page], frames }
+    useStore.getState().setCanvas({ ...canvas, frames: source })
+    api.duplicatePage.mockResolvedValueOnce(reply)
+    const copying = duplicatePage(useStore.getState().canvas!, 'second')
+
+    const echoed = structuredClone(frames)
+    Object.assign(echoed.at(-1)!, { html: '<h1>Edited</h1>', updatedAt: 1, updatedBy: 'Agent' })
+    useStore.getState().setCanvas({ ...canvas, pages: reply.pages, frames: [...source, ...echoed] })
+    const held = useStore.getState().canvas!.frames
+    const readId = vi.fn().mockReturnValue(held[0]!.id)
+    Object.defineProperty(held[0]!, 'id', { get: readId })
+    await copying
+    expect(useStore.getState().canvas!.frames).toBe(held)
+    expect(held.slice(count)).toEqual(echoed)
+    return readId.mock.calls.length
+  }
+
+  expect(await sourceReads(64)).toBe(await sourceReads(32))
+})
+
 it('does not replay the copy response over a newer broadcast of a copied frame', async () => {
   const copyPage = { id: 'copy', name: 'Exploration copy' }
   const copied = { ...frame, id: 'f2', pageId: 'copy', updatedAt: 10 }
@@ -551,4 +576,97 @@ it('retries only the page after a partial undo and redoes the frame under its ne
   expect(useStore.getState().selectedIds).toEqual(['restored'])
   await undo()
   expect(api.deleteFrame).toHaveBeenLastCalledWith('restored')
+})
+
+const peerSettings = { background: '#aaaaaa', startFrameId: 'f' }
+const renamed = [pages[0]!, { ...pages[1]!, name: 'Revised' }]
+
+it.each(['save', 'undo', 'redo'])('keeps a newer background and flow start after a rename (%s)', async (action) => {
+  if (action !== 'save') await savePages(canvas, renamed)
+  if (action === 'redo') await undo()
+
+  const saved = action === 'undo' ? pages : renamed
+  const newer = [saved[0]!, { ...saved[1]!, ...peerSettings }]
+  api.setPages.mockImplementationOnce(async () => {
+    useStore.getState().setPages(saved)
+    useStore.getState().setPages(newer)
+    return saved
+  })
+  if (action === 'undo') await undo()
+  else if (action === 'redo') await redo()
+  else await savePages(canvas, renamed)
+  expect(useStore.getState().canvas!.pages).toEqual(newer)
+})
+
+it('refreshes the name after a conflict without losing a newer background or flow start', async () => {
+  api.setPages.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ pages: renamed })))
+  api.getCanvas.mockImplementationOnce(async () => {
+    useStore.getState().setPages([pages[0]!, { ...pages[1]!, ...peerSettings }])
+    return { ...canvas, pages: renamed }
+  })
+  await expect(savePages(canvas, renamed)).rejects.toBeInstanceOf(ApiError)
+  expect(useStore.getState().canvas!.pages).toEqual([pages[0], { ...renamed[1], ...peerSettings }])
+})
+
+it('keeps a local color change made before the conflict response starts the refresh', async () => {
+  api.setPages.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ pages: renamed })))
+  api.getCanvas.mockResolvedValueOnce({ ...canvas, pages: renamed })
+  const saving = savePages(canvas, renamed)
+  useStore.getState().setPageBackgroundLocal('second', '#112233')
+  await expect(saving).rejects.toBeInstanceOf(ApiError)
+  expect(useStore.getState().canvas!.pages).toEqual([pages[0], { ...renamed[1], background: '#112233' }])
+})
+
+it('accepts the server’s background and flow start when neither changed during the save', async () => {
+  const saved = [pages[0]!, { ...renamed[1]!, ...peerSettings }]
+  api.setPages.mockResolvedValueOnce(saved)
+  await savePages(canvas, renamed)
+  expect(useStore.getState().canvas!.pages).toEqual(saved)
+})
+
+it('adds a copy without resetting the source page’s newer background or flow start', async () => {
+  const copy = { id: 'third', name: 'Copy', background: '#abcdef' }
+  const newer = [pages[0]!, { ...pages[1]!, ...peerSettings }]
+  api.duplicatePage.mockImplementationOnce(async () => {
+    useStore.getState().setPages(newer)
+    return { page: copy, pages: [...pages, copy], frames: [] }
+  })
+  await duplicatePage(canvas, 'second')
+  expect(useStore.getState().canvas!.pages).toEqual([...newer, copy])
+  expect(useStore.getState().activePageId).toBe(copy.id)
+})
+
+it('keeps local clears when a rename reply still has the old background and flow start', async () => {
+  const { setFlowStart } = await import('../src/lib/prototype')
+  const painted = { ...canvas, pages: [pages[0]!, { ...pages[1]!, ...peerSettings }] }
+  useStore.getState().setCanvas(painted)
+  api.setPages.mockResolvedValueOnce([pages[0], { ...renamed[1], ...peerSettings }])
+  api.setFlowStart.mockResolvedValueOnce(pages)
+  const saving = savePages(painted, renamed)
+  useStore.getState().setPageBackgroundLocal('second', null)
+  setFlowStart('c', 'second', null)
+  await saving
+  expect(useStore.getState().canvas!.pages).toStrictEqual(renamed)
+})
+
+it('uses server values for untouched fields while reordering pages with a local color change', async () => {
+  const first = { ...pages[0]!, background: '#abcdef' }
+  api.setPages.mockResolvedValueOnce([{ ...pages[1], ...peerSettings }, first])
+  const saving = savePages(canvas, [pages[1]!, pages[0]!])
+  useStore.getState().setPageBackgroundLocal('second', '#112233')
+  await saving
+  expect(useStore.getState().canvas!.pages).toEqual([{ ...pages[1], startFrameId: 'f', background: '#112233' }, first])
+})
+
+it('keeps a restored page’s newer color instead of repainting it from history', async () => {
+  useStore.getState().setPageBackgroundLocal('second', '#112233')
+  useStore.getState().removeFrame('f')
+  await savePages(useStore.getState().canvas!, [pages[0]!])
+  const newer = [pages[0]!, { ...pages[1]!, background: '#aaaaaa' }]
+  api.setPages.mockImplementationOnce(async () => {
+    useStore.getState().setPages(newer)
+    return pages
+  })
+  await undo()
+  expect(useStore.getState().canvas!.pages).toEqual(newer)
 })

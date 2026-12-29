@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import { api } from '../src/lib/api'
 import { dropComment } from '../src/lib/commentMove'
@@ -10,6 +10,7 @@ import { commitFrameGesture } from '../src/lib/frameMutations'
 import { settleSaves } from '../src/lib/editorMutation'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
+import { disconnect } from '../src/lib/ws'
 
 /* What the editor does with a frame save the server had no time for: a 503 with `Retry-After`, and nothing written
    (server/retryLater.ts). The server is played by the test, and answers each request when it is told to. */
@@ -345,4 +346,77 @@ it('leaves the saves of another frame out of it', async () => {
   busy(first)
   ;(await request(2)).take()
   expect(await mine).toMatchObject({ html: '<p>mine</p>' })
+})
+
+describe('creating a component while saves settle', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useStore.setState({ notice: null })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const creates = () => requests.filter(({ body }) => body.element)
+  const tick = () => vi.advanceTimersByTimeAsync(1)
+
+  it.each([false, true])('waits for a second save before using the pick (document changed: %s)', async (changed) => {
+    const first = api.updateFrame(frame.id, { width: 150 })
+    promptMakeComponent(frame, 'body > p')
+    await tick()
+    expect(requests).toHaveLength(1)
+    requests[0]!.take()
+    await first
+
+    const second = api.updateFrame(frame.id, changed ? { html: '<p>different</p><p>held</p>' } : { height: 180 })
+    await tick()
+    expect.soft(creates()).toHaveLength(0)
+    requests[1]!.take()
+    useStore.getState().upsertFrame(await second)
+    await tick()
+    for (const create of creates()) create.refuse(400)
+    await tick()
+    expect(creates()).toHaveLength(changed ? 0 : 1)
+    if (changed) expect(useStore.getState().notice?.text).toContain('The frame changed meanwhile')
+  })
+
+  it('waits through a save started by the next timer and its retry, ignoring another frame', async () => {
+    const other = beginFrameSave('frame-2')
+    const finish = beginFrameSave(frame.id)
+    promptMakeComponent(frame, 'body > p')
+    const next = new Promise<Frame>((resolve) => {
+      setTimeout(() => resolve(api.updateFrame(frame.id, { width: 150 })))
+    })
+    finish()
+    finish()
+    await tick()
+    busy(requests[0]!)
+    await tick()
+    expect.soft(creates()).toHaveLength(0)
+    const saves = requests.filter(({ method }) => method === 'PATCH')
+    expect(saves).toHaveLength(2)
+    saves[1]!.take()
+    await next
+    await tick()
+    expect(creates()).toHaveLength(1)
+    creates()[0]!.refuse(400)
+    other()
+    await tick()
+    expect(requests).toHaveLength(3)
+  })
+
+  it('drops the pick when leaving the canvas during the second save', async () => {
+    const finish = beginFrameSave(frame.id)
+    promptMakeComponent(frame, 'body > p')
+    finish()
+    const second = beginFrameSave(frame.id)
+    await tick()
+    disconnect()
+    useStore.getState().setCanvas(null)
+    editorSession().dispose()
+    second()
+    await tick()
+    expect(requests).toHaveLength(0)
+    expect(useStore.getState().notice?.text).toContain('The frame changed meanwhile')
+  })
 })

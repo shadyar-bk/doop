@@ -1,11 +1,12 @@
 import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
 import type { ClientCanvas, CanvasPageInfo, Frame } from '../../shared/types'
-import { canvasPages, framePageId, samePages } from '../../shared/pages'
+import { canvasPages, framePageId, mergePageReply, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
-import { useStore } from './store'
+import { pageBroadcastListeners, useStore } from './store'
 import { upsertRoomFrame } from './ws'
+import { findPageFrame } from './pages'
 import { pageBackground } from '../../shared/pageBackground'
 import { guidesLeaving, recordPageBackground, recordPageCopy, recordPages, recordUpdates } from './history'
 
@@ -25,8 +26,9 @@ export function savePages(canvas: ClientCanvas, next: CanvasPageInfo[], selectId
       const activeAfter = selectId ?? (saved.some((p) => p.id === activeBefore) ? activeBefore : saved[0]!.id)
       recordPages(canvas.id, expected, saved, activeBefore, activeAfter, leaving)
       // A newer broadcast can arrive before this HTTP response.
-      if (!samePages(canvasPages(state.canvas), expected) && !samePages(canvasPages(state.canvas), saved)) return
-      state.setPages(saved, canvas.id)
+      const live = canvasPages(state.canvas)
+      if (!samePages(live, expected) && !samePages(live, saved)) return
+      state.setPages(mergePageReply(expected, live, saved), canvas.id)
       if (selectId) state.setActivePage(selectId)
     } catch (error) {
       if (!mutation.current()) return
@@ -35,8 +37,11 @@ export function savePages(canvas: ClientCanvas, next: CanvasPageInfo[], selectId
         const beforeRefresh = canvasPages(useStore.getState().canvas!)
         const current = await api.getCanvas(canvas.id)
         const state = useStore.getState()
-        if (mutation.current() && state.canvas && samePages(canvasPages(state.canvas), beforeRefresh)) {
-          state.setPages(canvasPages(current), canvas.id)
+        if (mutation.current() && state.canvas) {
+          const live = canvasPages(state.canvas)
+          // A local color or flow edit may also predate the conflict response.
+          if (samePages(live, beforeRefresh))
+            state.setPages(mergePageReply(expected, live, canvasPages(current)), canvas.id)
         }
       }
       throw error
@@ -72,9 +77,10 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
     recordPageCopy(canvas.id, expected, after, activeBefore, copy.page.id, frames)
     /* the broadcast usually lands first; a page list or frame that already
        moved on past this response is left alone */
-    if (samePages(canvasPages(state.canvas), expected)) state.setPages(copy.pages, canvas.id)
+    const live = canvasPages(state.canvas)
+    if (samePages(live, expected)) state.setPages(mergePageReply(expected, live, copy.pages), canvas.id)
     for (const frame of frames) {
-      const local = state.canvas.frames.find((f) => f.id === frame.id)
+      const local = findPageFrame(state.canvas.frames, frame.id)
       if (local && local.updatedAt >= frame.updatedAt) continue
       if (frame.html === undefined) upsertRoomFrame(frame)
       else state.upsertFrame(frame)
@@ -168,12 +174,26 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
   const seq = ++queue.latest
   /* the canvas this save was made on is still open, under the same history */
   const { current } = mutation
+  /* The first room echo of this write fixes its undo color. Later room
+     updates still advance the rollback color while the reply is in flight. */
+  let echoedFrom: string | null | undefined
+  function onPages(canvasId: string, pages: CanvasPageInfo[]) {
+    if (canvasId !== canvas.id) return
+    const page = pages.find((p) => p.id === pageId)
+    if (!page) return
+    const confirmed = pageBackground(page)
+    if (confirmed === color && echoedFrom === undefined) echoedFrom = queue.saved
+    queue.saved = confirmed
+  }
   const task = queue.tail
-    .then(() => api.setPageBackground(canvas.id, pageId, color))
+    .then(() => {
+      pageBroadcastListeners.add(onPages)
+      return api.setPageBackground(canvas.id, pageId, color)
+    })
     .then(
       () => {
-        const from = queue.saved
-        queue.saved = color
+        const from = echoedFrom === undefined ? queue.saved : echoedFrom
+        if (echoedFrom === undefined) queue.saved = color
         if (current()) recordPageBackground(canvas.id, pageId, from, color)
       },
       (error: unknown) => {
@@ -187,6 +207,7 @@ export function setPageBackground(canvas: ClientCanvas, pageId: string, color: s
       },
     )
     .finally(() => {
+      pageBroadcastListeners.delete(onPages)
       if (queue.latest === seq) backgroundWrites.delete(key)
     })
   void mutation.track(task)
