@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
+import { isFrameSelected } from '../src/lib/frameSelection'
 
 /* the history module talks to the server and analytics — stub both so the
    undo stack can be exercised as pure bookkeeping */
@@ -39,6 +40,35 @@ beforeEach(() => {
 })
 
 describe('multi-selection in the store', () => {
+  it('shares one pass over a large selection across frame checks', () => {
+    const ids = Array.from({ length: 100 }, (_, i) => String(i))
+    const iterate = vi.spyOn(ids, Symbol.iterator)
+    expect(isFrameSelected(ids, '99')).toBe(true)
+    expect(isFrameSelected(ids, 'missing')).toBe(false)
+    expect(iterate).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows selection changes without changing the order or primary frame', () => {
+    const ids = ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'a']
+    seed(...ids.map((id) => frame(id)), frame('b'))
+    const s = useStore.getState()
+    const selected = (id: string) => isFrameSelected(useStore.getState().selectedIds, id)
+    s.selectMany([...ids])
+    expect(selected('a')).toBe(true)
+    expect(selected('b')).toBe(false)
+    expect(useStore.getState()).toMatchObject({ selectedIds: ids, selectedId: 'a' })
+
+    s.selectMany([...ids.slice(0, -1), 'b'])
+    expect(selected('a')).toBe(false)
+    expect(selected('b')).toBe(true)
+    expect(useStore.getState().selectedId).toBe('b')
+    s.select('c')
+    expect(selected('c')).toBe(true)
+    expect(selected('b')).toBe(false)
+    s.select(null)
+    expect(selected('c')).toBe(false)
+  })
+
   it('a plain select collapses to one frame and makes it primary', () => {
     useStore.getState().selectMany(['a', 'b'])
     useStore.getState().select('c')
