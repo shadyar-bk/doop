@@ -32,6 +32,17 @@ describe('htmlBlocks', () => {
   })
 })
 
+it('keeps the first colors and fonts in sheet then attribute order, even when the same text occurs in both', () => {
+  const sheet = '<style>p{color:#123;font-family:Inter}</style>'
+  const shared = 'color:#456;font-family:Georgia'
+  const inline = '<p style="color:#789;font-family:Arial"></p>'
+  const html = `${inline}${sheet}<style>${shared}</style>${sheet}${inline}<p style="${shared}"></p>`
+  expect(styleIn(html)).toEqual({
+    colors: ['#112233', '#778899', '#445566'],
+    fonts: ['Inter', 'Georgia', 'Arial'],
+  })
+})
+
 describe('declarationsOnly', () => {
   it('opens no comment in a string, and no string in a comment', () => {
     const css = `input[accept="image/*"]{color:#111111} /* it's */ b{color:#222222} /* end */`
