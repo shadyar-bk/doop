@@ -4,7 +4,7 @@ import { noteLocalHtml } from './localEdits'
 import type { FrameStatus } from '../../shared/frameStatuses'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
-import { editorOpeningSearch } from './editorSession'
+import { editorOpeningSearch, editorSession } from './editorSession'
 import { byStack, sortByStack } from '../../shared/frameStack'
 import type { Mentionable } from '../../shared/personMentions'
 import { sourceOf, type SharedComponent } from '../../shared/frameCompose'
@@ -16,6 +16,7 @@ import type {
   AgentTask,
   ClientCanvas,
   CanvasGuide,
+  CanvasPageInfo,
   DesignDecision,
   ElementComment,
   Frame,
@@ -248,7 +249,7 @@ export interface State {
   /** `keepFollow`: the follow loop itself moving to its leader's page, so the
    *  follow stays on (any other page switch lets go, as a camera move does) */
   setActivePage(id: string, opts?: { keepFollow?: boolean }): void
-  setPages(pages: import('../../shared/types').CanvasPageInfo[], canvasId?: string): void
+  setPages(pages: CanvasPageInfo[], canvasId?: string): void
   /** paint one page locally (this client's own edit, before or after its save) */
   setPageBackgroundLocal(pageId: string, background: string | null): void
   pageBackgroundPreview: { canvasId: string; pageId: string; color: string } | null
@@ -596,6 +597,14 @@ export const useStore = create<State>((set, get) => ({
           return withHtml(asSource(f, wire.components), previous?.get(f.id))
         }),
       }
+      /* A rejoin can be the first news that an echoed copy was deleted. */
+      if (canvas && canvas.id === s.canvas?.id && editorSession().pageCopyRemovals.size) {
+        noteRemovedPages(s.canvas, canvasPages(canvas))
+        const present = new Set(canvas.frames.map((f) => f.id))
+        for (const f of s.canvas.frames) {
+          if (!present.has(f.id)) for (const removed of editorSession().pageCopyRemovals) removed.frames.add(f.id)
+        }
+      }
       return {
         /* the stage paints frames in array order: back to front */
         canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
@@ -708,6 +717,7 @@ export const useStore = create<State>((set, get) => ({
   setPages: (pages, canvasId) =>
     set((s) => {
       if (!s.canvas || (canvasId !== undefined && s.canvas.id !== canvasId)) return {}
+      noteRemovedPages(s.canvas, pages)
       const firstId = canvasPages(s.canvas)[0]!.id
       const canvas = { ...s.canvas, pages, frames: s.canvas.frames.map((f) => ({ ...f, pageId: f.pageId ?? firstId })) }
       /* a deleted page takes its guides with it, as it does on the server */
@@ -958,6 +968,7 @@ export const useStore = create<State>((set, get) => ({
   removeFrame: (frameId) =>
     set((s) => {
       if (!s.canvas) return {}
+      for (const removed of editorSession().pageCopyRemovals) removed.frames.add(frameId)
       /* A peer deleting an unrelated frame must not invalidate a pending click. */
       const selectedIds = s.selectedIds.includes(frameId) ? s.selectedIds.filter((id) => id !== frameId) : s.selectedIds
       const { [frameId]: _gone, ...pendingFrames } = s.pendingFrames
@@ -1358,6 +1369,17 @@ function mergeRead(held: Frame, read: Frame): Frame {
 function withHtml(frame: Frame | WireFrame, held?: Frame): Frame {
   if (typeof frame.html === 'string') return frame as Frame
   return { ...frame, html: held?.canvasId === frame.canvasId ? held.html : '' }
+}
+
+/* A copy can arrive in the room and disappear again before its reply,
+   even when it contained no frames. */
+function noteRemovedPages(canvas: ClientCanvas, next: CanvasPageInfo[]) {
+  const pending = editorSession().pageCopyRemovals
+  if (!pending.size) return
+  const present = new Set(next.map((page) => page.id))
+  for (const page of canvasPages(canvas)) {
+    if (!present.has(page.id)) for (const removed of pending) removed.pages.add(page.id)
+  }
 }
 
 function withoutPage(pages: Record<string, true>, pageId: string): Record<string, true> {

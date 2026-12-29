@@ -28,6 +28,8 @@ function createSession(canvasId?: string, userId?: string) {
     disposed: false,
     history: { undo: [] as HistoryEntry[], redo: [] as HistoryEntry[], busy: false },
     saves: new Set<Promise<unknown>>(),
+    /** Deleted page and frame ids observed by each page copy awaiting its server-assigned ids. */
+    pageCopyRemovals: new Set<{ frames: Set<string>; pages: Set<string> }>(),
     htmlDrafts: createStore<Record<string, HtmlDraft>>(() => ({})),
     flags: new Map<string, FlagQueue>(),
     // Presence uses localStorage across tabs. Only this visit can safely
@@ -62,6 +64,7 @@ function createSession(canvasId?: string, userId?: string) {
       this.disposed = true
       this.history.undo.length = this.history.redo.length = 0
       this.saves.clear()
+      this.pageCopyRemovals.clear()
       this.startingFrames.clear()
       this.references.clear()
       this.htmlDrafts.setState({}, true)
