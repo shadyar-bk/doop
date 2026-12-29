@@ -1,4 +1,4 @@
-import { push } from './history/push'
+import { push, reserve } from './history/push'
 import { beginMutation, settleSaves, trackSave } from './editorMutation'
 import { editorSession } from './editorSession'
 import { stackOf, type StackWrite } from '../../shared/frameStack'
@@ -105,9 +105,14 @@ export function recordLayerName(
 
 /** Frames restacked together: one undo step, saved as one request. */
 export function recordStack(canvasId: string, before: StackWrite[], after: StackWrite[]) {
+  reserveStack(canvasId, before, after)?.saved()
+}
+
+export function reserveStack(canvasId: string, before: StackWrite[], after: StackWrite[]) {
   if (!after.length) return
   const ties = stackTies(useStore.getState().canvas?.frames ?? [], before)
-  push({ type: 'stack', canvasId, before, after, ties })
+  const entry: Entry = { type: 'stack', canvasId, before, after, ties }
+  return { saved: reserve(entry), rollback: () => dropEntry(entry) }
 }
 
 export type FrameUpdate = { frameId: string; before: Patch; after: Patch }

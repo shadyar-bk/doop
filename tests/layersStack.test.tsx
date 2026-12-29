@@ -33,6 +33,10 @@ vi.mock('../src/lib/frameBridge', () => ({
 
 const { useStore } = await import('../src/lib/store')
 const { clearHistory, redo, saveStack, undo } = await import('../src/lib/history')
+const { editorSession } = await import('../src/lib/editorSession')
+const { settleSaves } = await import('../src/lib/editorMutation')
+const { restackFrame, restackFrames: moveGroup } = await import('../src/lib/layerEdits')
+const { upsertRoomFrame } = await import('../src/lib/ws')
 const { LayersPanel } = await import('../src/components/LayersPanel')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
@@ -94,6 +98,86 @@ function dragRow(from: string, to: string | null, atY = 14) {
     window.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, clientY: atY }))
   })
 }
+
+describe('refused layer moves', () => {
+  const frames = () => useStore.getState().canvas!.frames
+  const back = { ...frameWith('f1', 1), z: 1 }
+  const front = { ...frameWith('f2', 2), z: 2 }
+
+  beforeEach(() => {
+    clearHistory()
+    restackFrames.mockReset()
+    useStore.getState().setCanvas({ id: 'c1', name: 'Canvas', frames: [back, front], createdAt: 0, updatedAt: 0 })
+    useStore.getState().select('f1')
+  })
+  afterEach(clearHistory)
+
+  it.each([undefined, 4, 3])('keeps the last saved order (peer position %s) through undo and redo', async (z) => {
+    const session = editorSession()
+    restackFrames.mockRejectedValueOnce(new Error('refused'))
+    restackFrame(frames(), 'f1', 1)
+    expect(stack()).toEqual(['f2', 'f1'])
+    const peer = z === undefined ? null : { ...back, z, updatedAt: 2, updatedBy: 'Agent', name: 'Edited' }
+    if (peer) upsertRoomFrame(peer)
+    await settleSaves(session)
+
+    const check = () => {
+      expect.soft(frames()).toMatchObject(peer ? [front, peer] : [back, front])
+      expect.soft(useStore.getState().selectedIds).toEqual(['f1'])
+      expect.soft(restackFrames).toHaveBeenCalledTimes(1)
+    }
+    check()
+    expect.soft(session.history.undo).toHaveLength(0)
+    await undo()
+    check()
+    await redo()
+    check()
+  })
+
+  it('leaves a previous redo available unless a new move succeeds', async () => {
+    restackFrame(frames(), 'f1', 1)
+    await undo()
+    restackFrames.mockRejectedValueOnce(new Error('offline'))
+    restackFrame(frames(), 'f2', 0)
+    await redo()
+    expect(frames().map((f) => f.z)).toEqual([2, 3])
+    expect(restackFrames).toHaveBeenCalledTimes(4)
+    await undo()
+    restackFrame(frames(), 'f2', 0)
+    await redo()
+    expect(frames().map((f) => f.z)).toEqual([0, 1])
+    expect(restackFrames).toHaveBeenCalledTimes(6)
+  })
+
+  it('rolls back only untouched group members, keeping ties, edits and the next valid move', async () => {
+    const third = { ...back, id: 'f3' }
+    upsertRoomFrame(third)
+    upsertRoomFrame({ ...back, id: 'f4' })
+    useStore.getState().selectMany(['f1', 'f3'])
+    let refuse!: (error: Error) => void
+    const pending = new Promise<never>((_, reject) => {
+      refuse = reject
+    })
+    restackFrames.mockReturnValueOnce(pending)
+    moveGroup(frames(), ['f1', 'f3'], 2)
+    expect(stack()).toEqual(['f4', 'f2', 'f1', 'f3'])
+    // Local changes have no new server version. Only f3 changed position.
+    useStore.getState().patchFramesLocal({ f3: { z: 7 }, f1: { hidden: true } })
+    restackFrame(frames(), 'f2', 3)
+    const waiting = undo()
+    refuse(new Error('offline'))
+    await waiting
+    expect(stack()).toEqual(['f1', 'f4', 'f2', 'f3'])
+    expect(frames().map((f) => f.z)).toEqual([1, 1, 2, 7])
+    expect(frames()[0]?.hidden).toBe(true)
+    expect(useStore.getState().selectedIds).toEqual(['f1', 'f3'])
+    await undo()
+    expect(restackFrames).toHaveBeenCalledTimes(3)
+    await redo()
+    expect(frames().map((f) => f.z)).toEqual([1, 1, 7, 8])
+    expect(restackFrames).toHaveBeenCalledTimes(4)
+  })
+})
 
 describe('LayersPanel stacking', () => {
   beforeEach(() => {

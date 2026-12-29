@@ -82,9 +82,8 @@ export function stackTies(frames: readonly Frame[], writes: StackWrite[]) {
   return ties
 }
 
-/** Write a stacking order: locally at once, then to the server as one
- *  request; a refusal puts every frame back, so the order is never half
- *  changed. Rejects with the server's error after rolling back. */
+/** Write a stacking order locally at once, then to the server as one
+ *  request. A refusal reverts the positions still owned by this move. */
 export async function saveStack(
   canvasId: string,
   before: StackWrite[],
@@ -102,7 +101,19 @@ export async function saveStack(
   try {
     await api.restackFrames(canvasId, after)
   } catch (err) {
-    set(before, original && stackTies(original, before))
+    const canvas = useStore.getState().canvas
+    if (original && !session.disposed && canvas?.id === canvasId) {
+      // A newer room version can confirm even the same z. Local edits to
+      // other fields leave both the version and our optimistic z intact.
+      const expected = new Map(after.map(({ id, z }) => [id, z]))
+      const versions = new Map(original.map((f) => [f.id, f.updatedAt]))
+      const current = new Map(canvas.frames.map((f) => [f.id, f]))
+      const rollback = before.filter(({ id }) => {
+        const frame = current.get(id)
+        return frame && frame.z === expected.get(id) && frame.updatedAt === versions.get(id)
+      })
+      set(rollback, stackTies(original, rollback))
+    }
     throw err
   }
 }
