@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { SEND_WHOLE, compactSave, editedHtml, unpackSpans, type HtmlEdit } from '../shared/compactSave.ts'
+import { COMPOSES_HEADER } from '../shared/frameCompose.ts'
 import type { FrameViewPage } from '../shared/frameViews.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { Client, startServer, type Server } from './harness.ts'
@@ -45,6 +46,37 @@ async function read() {
 }
 
 const patch = (body: object) => owner.patch(`/api/frames/${frameId}`, body)
+
+it('only omits unchanged source for a browser that asks to reuse it', async () => {
+  const created = await owner.post(`/api/canvases/${canvasId}/frames`, {
+    name: 'Plain',
+    html: '<!doctype html><html><head></head><body><p>Before</p></body></html>',
+  })
+  const frame = (await created.json()) as Frame
+  const path = `/api/frames/${frame.id}`
+  const headers = { [COMPOSES_HEADER]: '1' }
+  const save = (body: object) => owner.req(path, { method: 'PATCH', headers, body: JSON.stringify(body) })
+  const html = frame.html.replace('Before', 'After ✨')
+  const body = { html, framePatch: 1 }
+  const { htmlEdit, ...meta } = (await (await save(body)).json()) as Frame & { htmlEdit: HtmlEdit }
+  expect(meta).not.toHaveProperty('html')
+  expect(htmlEdit.text).toBe('')
+  const canvas = (await (await owner.get(`/api/canvases/${canvasId}`)).json()) as Canvas
+  expect({ ...meta, html: editedHtml(html, htmlEdit) }).toEqual(canvas.frames.find((f) => f.id === frame.id))
+
+  const conflict = await save({ ...body, expectedUpdatedAt: frame.updatedAt })
+  expect(conflict.status).toBe(409)
+  expect(await conflict.json()).toMatchObject({ frame: { html } })
+  expect(await (await save({ html })).json()).toMatchObject({ html })
+  expect(await (await owner.patch(path, body)).json()).toMatchObject({ html })
+  expect(await (await save({ framePatch: 1, x: 12 })).json()).toMatchObject({ html, x: 12 })
+  expect(await (await save({ ...body, requestId: 'retry' })).json()).toMatchObject({ html })
+
+  const linked = html.replace('</body>', '<doop-use component="Tag" label="Added"></doop-use></body>')
+  const rewritten = (await (await save({ ...body, html: linked })).json()) as Frame
+  expect(rewritten.html).toContain('>Added<')
+  expect(rewritten).not.toHaveProperty('htmlEdit')
+})
 
 it('saves what an edit changes, and is answered with what the server made of it', async () => {
   await expect.poll(read, { timeout: 15_000, interval: 250 }).toBeDefined()

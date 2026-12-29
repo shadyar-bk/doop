@@ -562,15 +562,17 @@ async function patchFrame(
   const send = <T>(sent: object) =>
     req<T>('/api/frames/' + frameId, { method: 'PATCH', body: JSON.stringify({ ...body, ...sent }) })
   const { html, requestId } = body
+  if (html === undefined || requestId) return send<Frame>({})
   const { references } = editorSession()
-  const held = html === undefined || requestId ? undefined : references.get(frameId)
-  const compact = held && compactSave(held, html!)
-  if (!compact) return send<Frame>({})
+  const held = references.get(frameId)
+  const compact = held && compactSave(held, html)
+  /* For tiny documents the opt-in and empty edit can cost more than the HTML. */
+  if (!compact && html.length < 64) return send<Frame>({})
   try {
-    const { htmlEdit, ...saved } = await send<Frame & { htmlEdit?: HtmlEdit }>(compact)
-    return htmlEdit ? { ...saved, html: editedHtml(html!, htmlEdit) } : saved
+    const { htmlEdit, ...saved } = await send<Frame & { htmlEdit?: HtmlEdit }>(compact ?? { framePatch: 1 })
+    return htmlEdit ? { ...saved, html: editedHtml(html, htmlEdit) } : saved
   } catch (error) {
-    if (!(error instanceof ApiError) || error.body.error !== SEND_WHOLE) throw error
+    if (!compact || !(error instanceof ApiError) || error.body.error !== SEND_WHOLE) throw error
     if (references.get(frameId) === held) references.delete(frameId)
     return send<Frame>({})
   }
