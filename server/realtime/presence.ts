@@ -84,6 +84,10 @@ export function hasAgentPresence(canvasId: string): boolean {
   return (agentPresences.get(canvasId)?.size ?? 0) > 0
 }
 
+export function hasAnyAgentPresence(): boolean {
+  return agentPresences.size > 0
+}
+
 export function startPresenceExpiry(): void {
   setInterval(() => expireAgentPresence(Date.now()), 5000)
 }
@@ -100,5 +104,6 @@ export function expireAgentPresence(now: number): void {
         void actions.endAgentTasks(canvasId, p, p.lastSeen)
       }
     }
+    if (!byKey.size) agentPresences.delete(canvasId)
   }
 }
