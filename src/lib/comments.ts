@@ -1,7 +1,8 @@
+import { useMemo } from 'react'
 import type { ClientCanvas, ElementComment, Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { isCanvasComment } from '../../shared/comments'
-import { useStore } from './store'
+import { useStore, type State } from './store'
 
 /** One comment thread: its root pin plus the replies under it. */
 export interface CommentThreadGroup {
@@ -28,7 +29,7 @@ export function pageThreads(
   canvas: Pick<ClientCanvas, 'id' | 'pages' | 'frames'> | null,
   pageId: string | null,
 ): CommentThreadGroup[] {
-  if (!canvas) return []
+  if (!canvas || !comments.length) return []
   const page = pageId ?? canvasPages(canvas)[0]!.id
   const frames = new Map(canvas.frames.filter((f) => framePageId(canvas, f) === page).map((f) => [f.id, f]))
   const replies = new Map<string, ElementComment[]>()
@@ -66,5 +67,22 @@ export function openThreadCount(
 
 /** Open threads on the page in view — the rail and tab badges. */
 export function useOpenThreadCount(): number {
-  return useStore((s) => openThreadCount(s.comments, s.canvas, s.activePageId))
+  // Each badge reuses its count across cursor updates. Only the number reaches React.
+  const selectCount = useMemo(() => {
+    let last: (Pick<State, 'comments' | 'canvas' | 'activePageId'> & { count: number }) | undefined
+    return ({ comments, canvas, activePageId }: State) => {
+      if (
+        last?.comments === comments &&
+        last.activePageId === activePageId &&
+        last.canvas?.id === canvas?.id &&
+        last.canvas?.pages === canvas?.pages &&
+        last.canvas?.frames === canvas?.frames
+      )
+        return last.count
+      const count = openThreadCount(comments, canvas, activePageId)
+      last = { comments, canvas, activePageId, count }
+      return count
+    }
+  }, [])
+  return useStore(selectCount)
 }
