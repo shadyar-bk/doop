@@ -65,7 +65,7 @@ beforeEach(() => {
   })
 })
 
-const { createDragCopies } = await import('../src/components/frame/frameDuplicate')
+const { createDragCopies, isTemporaryFrame } = await import('../src/components/frame/frameDuplicate')
 const { settleSaves } = await import('../src/lib/editorMutation')
 const { editorSession } = await import('../src/lib/editorSession')
 
@@ -88,6 +88,119 @@ async function undoReplacement() {
   replaceFramesWithClip('c', [db.get('a')!])
   await undo()
 }
+
+describe('Alt-drag previews', () => {
+  function drag() {
+    const frames = useStore.getState().canvas!.frames
+    const group = frames.slice(1).map(({ id, x, y, width, height }) => ({ id, orig: { x, y, width, height } }))
+    useStore.setState({ selectedIds: ['a', 'b'], selectedId: 'b', pendingFrames: { a: true }, activePageId: 'p' })
+    return createDragCopies(frames, group, vi.fn())
+  }
+
+  const previews = () => useStore.getState().canvas!.frames.filter((f) => isTemporaryFrame(f.id))
+
+  it('shows and removes the group once per toggle, keeping live edits and the original selection', () => {
+    const copies = drag()
+    const { selectedIds, patchFrameLocal } = useStore.getState()
+    patchFrameLocal('a', { x: 230, z: 4, name: 'New' })
+    const counts: number[] = []
+    const off = useStore.subscribe(() => counts.push(previews().length))
+    try {
+      copies.sync(true)
+      copies.sync(true)
+      const shown = previews()
+      expect(shown).toMatchObject([
+        { name: 'b', x: 400, z: -0.5 },
+        { name: 'New', x: 200, z: 3.5 },
+      ])
+      expect(useStore.getState().canvas!.frames.map((f) => f.id)).toEqual([
+        shown[0]!.id,
+        'copied',
+        'b',
+        shown[1]!.id,
+        'a',
+      ])
+      copies.sync(false)
+      copies.remove()
+      expect(counts).toEqual([2, 0])
+      expect(shown.some((f) => isTemporaryFrame(f.id))).toBe(false)
+    } finally {
+      off()
+    }
+    patchFrameLocal('b', { name: 'Later' })
+    copies.sync(true)
+    expect(previews()[0]!.name).toBe('Later')
+    copies.remove()
+    expect(useStore.getState().selectedIds).toBe(selectedIds)
+    expect(useStore.getState().canvas!.frames.at(-1)).toMatchObject({ id: 'a', x: 230, name: 'New' })
+    expect(api.createFrame).not.toHaveBeenCalled()
+  })
+
+  it('cleans up a selected preview and its pending read without disturbing another drag', () => {
+    const first = drag()
+    const second = drag()
+    first.sync(true)
+    const id = previews()[0]!.id
+    second.sync(true)
+    useStore.setState({
+      selectedIds: ['a', id],
+      selectedId: id,
+      inspectorOpen: true,
+      ctxMenu: { frameId: id, deferPanel: false },
+      pendingFrames: { a: true, [id]: true },
+    })
+    first.remove()
+    expect(useStore.getState()).toMatchObject({
+      selectedIds: ['a'],
+      selectedId: 'a',
+      inspectorOpen: false,
+      ctxMenu: null,
+    })
+    expect(useStore.getState().pendingFrames).toEqual({ a: true })
+    expect(previews()).toHaveLength(2)
+    second.remove()
+    expect(useStore.getState().canvas!.frames).toHaveLength(3)
+  })
+
+  it('retires a deleted source’s preview on release and keeps a later edit and selection', async () => {
+    const copies = drag()
+    copies.sync(true)
+    const shown = previews()
+    const store = useStore.getState()
+    store.removeFrame('a')
+    store.patchFrameLocal('b', { x: 510 })
+    copies.commit(useStore.getState().canvas!.frames)
+    expect(previews()).toMatchObject([{ name: 'b', x: 510 }])
+    store.patchFrameLocal('b', { x: 630 })
+    store.select('copied')
+    await settleSaves(editorSession())
+    expect(api.createFrame).toHaveBeenCalledTimes(1)
+    expect(shown.some((f) => isTemporaryFrame(f.id))).toBe(false)
+    expect(useStore.getState().canvas!.frames.map((f) => [f.id, f.x])).toEqual([
+      ['copied', 0],
+      ['b', 630],
+      ['new-1', 510],
+    ])
+    expect(useStore.getState().selectedIds).toEqual(['copied'])
+  })
+
+  it.each([true, false])('clears flags without changing a later visit (rejoined before cleanup: %s)', (rejoined) => {
+    const copies = drag()
+    const canvas = useStore.getState().canvas!
+    copies.sync(true)
+    const shown = previews()
+    useStore.getState().setCanvas(null)
+    editorSession().dispose()
+    if (rejoined) useStore.getState().setCanvas(canvas)
+    const state = useStore.getState()
+    copies.remove()
+    expect(shown.some((f) => isTemporaryFrame(f.id))).toBe(false)
+    expect(useStore.getState()).toBe(state)
+    if (!rejoined) state.setCanvas(canvas)
+    copies.sync(true)
+    expect(useStore.getState().canvas!.frames).toEqual(canvas.frames)
+  })
+})
 
 describe('prototype links between frame copies', () => {
   it.each(['paste', 'paste over'])('keeps internal and external targets on %s', async (action) => {
