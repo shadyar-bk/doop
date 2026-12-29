@@ -404,21 +404,25 @@ export async function readListedFrames(
   ])
   const frameCounts = new Map(counts.map((row) => [row.canvasId, row.frameCount]))
   const byCanvas = new Map([...newest, ...previews].map((row) => [row.canvasId, row]))
-  const legacy = new Map(
-    previews
-      .filter((p) => !p.thumbnail && !preferredPreview(p) && (frameCounts.get(p.canvasId) ?? 0) > 1)
-      .map((p) => [p.canvasId, p]),
-  )
+  const legacy = previews.filter((p) => !p.thumbnail && !preferredPreview(p) && (frameCounts.get(p.canvasId) ?? 0) > 1)
   const review = new Set<string>()
-  if (legacy.size) {
-    const candidates = await db
-      .select({ ...dimensions, pageId: t.frames.pageId, hidden: t.frames.hidden, demo: t.frames.demo })
-      .from(t.frames)
-      .where(inArray(t.frames.canvasId, [...legacy.keys()]))
-    for (const f of candidates) {
-      if (!f.hidden && !f.demo && f.pageId === legacy.get(f.canvasId)?.pageId && preferredPreview(f))
-        review.add(f.canvasId)
-    }
+  if (legacy.length) {
+    /* Mirror preferredPreview on the stored preview's page. One match is enough to
+       schedule a review, even on a canvas with thousands of suitable frames. */
+    const pages = sql.join(
+      legacy.map((p) => sql`(${p.canvasId}, ${p.pageId})`),
+      sql`, `,
+    )
+    const { rows } = await db.execute<{ canvas_id: string }>(sql`
+      select p.canvas_id from (values ${pages}) as p(canvas_id, page_id)
+      where exists (
+        select 1 from frames f
+        where f.canvas_id = p.canvas_id and f.page_id is not distinct from p.page_id
+          and f.hidden is not true and f.demo is not true
+          and f.width >= 160 and f.height >= 160
+          and f.width <= 3 * f.height and f.height <= 3 * f.width
+      )`)
+    for (const row of rows) review.add(row.canvas_id)
   }
   return new Map(
     canvases.map(({ access: { id }, previewFrameId: stored }) => {
