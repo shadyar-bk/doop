@@ -4,7 +4,7 @@ import { roleAllows } from '../../shared/canvasRole'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { getIdentity } from './identity'
 import { editorOpeningSearch, editorSession } from './editorSession'
-import { frameHtmlReady, pageHtmlReady } from './pages'
+import { findPageFrame, frameHtmlReady, pagesHtmlReady } from './pages'
 import { startViewportReads } from './viewportReads'
 import {
   actorReadsActive,
@@ -220,7 +220,7 @@ function shownPageIds(): string[] {
   const pages = new Set<string>(activePageId ? [activePageId] : [])
   for (const frameIds of shownFrames.values()) {
     for (const frameId of frameIds) {
-      const frame = canvas.frames.find((candidate) => candidate.id === frameId)
+      const frame = findPageFrame(canvas.frames, frameId)
       if (frame) pages.add(framePageId(canvas, frame))
     }
   }
@@ -279,15 +279,17 @@ export function loadPages(pageIds: readonly string[]): Promise<void> {
 export function loadFramePages(frameIds: readonly string[]): Promise<void> {
   const { canvas } = useStore.getState()
   if (!canvas) return Promise.resolve()
-  const ids = frameIds.filter((id) => canvas.frames.some((frame) => frame.id === id))
+  const canvasId = canvas.id
+  const ids: string[] = []
+  for (const id of frameIds) if (findPageFrame(canvas.frames, id)) ids.push(id)
   const release = views ? showFrames(ids) : undefined
   return waitForPages(
     () => {
       const current = useStore.getState().canvas
-      if (current?.id !== canvas.id) return new Error('The canvas changed.')
+      if (current?.id !== canvasId) return new Error('The canvas changed.')
       const pages = new Set<string>()
       for (const id of ids) {
-        const frame = current.frames.find((candidate) => candidate.id === id)
+        const frame = findPageFrame(current.frames, id)
         if (!frame) return new Error('The frame was deleted.')
         pages.add(framePageId(current, frame))
       }
@@ -297,7 +299,7 @@ export function loadFramePages(frameIds: readonly string[]): Promise<void> {
   ).finally(() => release?.())
 }
 
-/** Wait until the pages `wanted` names (asked again on every store change)
+/** Wait until the pages `wanted` names (asked again when frames or their readiness change)
  *  are all here, asking the room for them meanwhile; an Error from `wanted`
  *  ends the wait with it. */
 function waitForPages(wanted: () => readonly string[] | Error, only?: readonly string[]): Promise<void> {
@@ -315,8 +317,9 @@ function waitForPages(wanted: () => readonly string[] | Error, only?: readonly s
   const check = (): 'ready' | Error | readonly string[] => {
     const pageIds = wanted()
     if (pageIds instanceof Error) return pageIds
-    if (only && views) return only.every((id) => frameHtmlReady(useStore.getState(), id)) ? 'ready' : []
-    return pageIds.every((pageId) => pageHtmlReady(useStore.getState(), pageId)) ? 'ready' : pageIds
+    const state = useStore.getState()
+    if (only && views) return only.every((id) => frameHtmlReady(state, id)) ? 'ready' : []
+    return pagesHtmlReady(state, pageIds) ? 'ready' : pageIds
   }
   const first = check()
   if (first === 'ready') return Promise.resolve()
@@ -334,7 +337,16 @@ function waitForPages(wanted: () => readonly string[] | Error, only?: readonly s
       done()
       reject(new Error('The page did not load.'))
     }, PAGE_WAIT_MS)
-    const unsubscribe = useStore.subscribe(() => {
+    let targeted = !!views
+    const unsubscribe = useStore.subscribe((next, previous) => {
+      if (
+        next.canvas === previous.canvas &&
+        next.pendingFrames === previous.pendingFrames &&
+        next.stalePages === previous.stalePages &&
+        targeted === !!views
+      )
+        return
+      targeted = !!views
       const state = check()
       if (state === 'ready') {
         done()

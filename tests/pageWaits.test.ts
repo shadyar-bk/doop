@@ -38,7 +38,8 @@ vi.stubGlobal(
 
 const { useStore } = await import('../src/lib/store')
 const { openEditorSession } = await import('../src/lib/editorSession')
-const { connect, disconnect, loadFramePages, showFrames } = await import('../src/lib/ws')
+const { frameHtmlReady } = await import('../src/lib/pages')
+const { connect, disconnect, loadFramePages, loadPages, showFrames } = await import('../src/lib/ws')
 
 const frame = (id: string, pageId: string, html = `<p>${id}</p>`): Frame => ({
   id,
@@ -242,4 +243,79 @@ it('pins every shown page and never reads back a page dropped while nothing show
   expect(useStore.getState().stalePages.second).toBeTruthy()
   expect(sent('page:load')).toHaveLength(loads)
   expect(sent('pages:shown')).toHaveLength(announcements + 1)
+})
+
+it('shares frame lookups across a batch, and skips unrelated updates while waiting', async () => {
+  await join([home], ['first'])
+  const ids = Array.from({ length: 200 }, (_, i) => String(i))
+  let reads = 0
+  const frames = ids.map((id) => ({
+    ...frame(id, 'second'),
+    get id() {
+      reads++
+      return id
+    },
+    get pageId() {
+      reads++
+      return 'second'
+    },
+  }))
+  useStore.setState({ canvas: { ...useStore.getState().canvas!, frames } })
+  const hide = showFrames(ids)
+  try {
+    expect(sent('pages:shown').at(-1)?.pageIds).toEqual(['first', 'second'])
+    const waiting = loadFramePages([...ids, 'missing'])
+    for (const id of ids) expect(frameHtmlReady(useStore.getState(), id)).toBe(false)
+    expect(reads).toBeLessThan(20 * ids.length)
+    reads = 0
+    useStore.getState().setConnected(false)
+    expect(reads).toBe(0)
+    useStore.getState().upsertFrame(frame('199', 'third'))
+    expect(sent('pages:shown').at(-1)?.pageIds).toEqual(['first', 'second', 'third'])
+    useStore.getState().removeFrame('199')
+    await expect(waiting).rejects.toThrow(/deleted/)
+  } finally {
+    hide()
+  }
+})
+
+it('keeps the first match and uses current pages and pending reads with the same frame list', async () => {
+  const frames = [home, { ...card, id: home.id }, frame('sibling', 'first')]
+  await join(frames, ['first'])
+  const ids = [...Array.from({ length: 20 }, (_, i) => String(i)), home.id, home.id]
+  await loadFramePages(ids)
+  expect(frameHtmlReady(useStore.getState(), home.id)).toBe(true)
+  useStore.setState({ pendingFrames: { sibling: true } })
+  const waiting = loadFramePages(ids)
+  useStore.setState({ pendingFrames: { home: true } })
+  expect(frameHtmlReady(useStore.getState(), home.id)).toBe(false)
+  useStore.setState({ canvas: { ...useStore.getState().canvas!, id: 'different' } })
+  await expect(waiting).rejects.toThrow(/canvas changed/)
+})
+
+it('waits for siblings on requested pages, but ignores empty stale pages and other pending frames', async () => {
+  await join([home, card], ['first', 'second'])
+  useStore.setState({ pendingFrames: { home: true, card: true } })
+  let done = false
+  const waiting = loadPages(['first', 'third']).then(() => (done = true))
+  await Promise.resolve()
+  expect(done).toBe(false)
+  useStore.setState({ pendingFrames: { card: true } })
+  await waiting
+})
+
+it('retries a batch on reconnect and stops asking after its deadline', async () => {
+  await join([home, card], ['first'])
+  vi.useFakeTimers()
+  vi.spyOn(Math, 'random').mockReturnValue(0.5)
+  const waiting = loadFramePages(['home', 'card'])
+  await retry(900)
+  init(wire([home, card], ['first']), ['first'])
+  expect(sent('page:load').map((m) => m.pageId)).toEqual(['second', 'second'])
+  const expired = expect(waiting).rejects.toThrow(/did not load/)
+  await vi.advanceTimersByTimeAsync(30_000)
+  await expired
+  deliver({ type: 'page:failed', pageId: 'second' })
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(sent('page:load')).toHaveLength(2)
 })
