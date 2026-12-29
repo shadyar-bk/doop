@@ -92,6 +92,40 @@ function escapeIdent(id: string): string {
 
 /** Mirror of the runtime's cssPath — keep the two in lockstep. */
 export function elementPath(el: Element): string {
+  return pathWith(el, nthOfType)
+}
+
+function nthOfType(el: Element): number {
+  let nth = 1
+  for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
+    if (s.tagName === el.tagName) nth++
+  }
+  return nth
+}
+
+/** For one read-only walk. Count a parent's children once, including skipped
+ *  layers and siblings with ids, since they still affect :nth-of-type. */
+export function createPathReader() {
+  const positions = new Map<Element, number>()
+  function position(el: Element): number {
+    const known = positions.get(el)
+    if (known !== undefined) return known
+    const parent = el.parentElement
+    // With at most one sibling, a direct lookup costs less than building an index.
+    if (!parent || parent.childElementCount <= 2) return nthOfType(el)
+    const counts = new Map<string, number>()
+    for (const child of parent.children) {
+      const tag = child.tagName
+      const nth = (counts.get(tag) ?? 0) + 1
+      counts.set(tag, nth)
+      positions.set(child, nth)
+    }
+    return positions.get(el)!
+  }
+  return (el: Element) => pathWith(el, position)
+}
+
+function pathWith(el: Element, position: (el: Element) => number): string {
   const parts: string[] = []
   let cur: Element | null = el
   while (cur && cur !== cur.ownerDocument.documentElement) {
@@ -99,11 +133,7 @@ export function elementPath(el: Element): string {
       parts.unshift('#' + escapeIdent(cur.id))
       break
     }
-    let nth = 1
-    for (let s = cur.previousElementSibling; s; s = s.previousElementSibling) {
-      if (s.tagName === cur.tagName) nth++
-    }
-    parts.unshift(`${cur.tagName.toLowerCase()}:nth-of-type(${nth})`)
+    parts.unshift(`${cur.tagName.toLowerCase()}:nth-of-type(${position(cur)})`)
     cur = cur.parentElement
   }
   return parts.join(' > ')
@@ -164,8 +194,8 @@ function detailOf(el: Element): string {
   return cls ? '.' + cls : ''
 }
 
-function toNode(el: Element, internal: boolean): LayerNode {
-  const node = defaultNode(el, internal)
+function toNode(el: Element, path: typeof elementPath, internal: boolean): LayerNode {
+  const node = defaultNode(el, path, internal)
   if (internal) node.internal = true
   const name = el.getAttribute(DOOP_ATTR.name)?.trim()
   if (!name) return node
@@ -189,11 +219,11 @@ function nameOverrides(el: Element): string[] {
   }
 }
 
-function defaultNode(el: Element, internal: boolean): LayerNode {
+function defaultNode(el: Element, path: typeof elementPath, internal: boolean): LayerNode {
   const tag = el.tagName.toLowerCase()
   const drawingName = el.hasAttribute(DOOP_ATTR.drawing) ? el.getAttribute('data-name') : null
   const base = {
-    selector: elementPath(el),
+    selector: path(el),
     tag,
     detail: drawingName ? '' : detailOf(el),
     hidden: el.hasAttribute(DOOP_ATTR.hidden),
@@ -207,7 +237,7 @@ function defaultNode(el: Element, internal: boolean): LayerNode {
   if (el.namespaceURI === 'http://www.w3.org/2000/svg')
     return { ...base, label: drawingName ?? 'svg', kind: 'svg', children: [] }
   if (IMAGE_TAGS.has(el.tagName)) return { ...base, label: drawingName ?? tag, kind: 'image', children: [] }
-  const children = layerChildren(el, internal || el.hasAttribute(DOOP_ATTR.instance))
+  const children = layerChildren(el, path, internal || el.hasAttribute(DOOP_ATTR.instance))
   const text = ownText(el)
   if (children.length === 0 && text) {
     return { ...base, label: text.length > 60 ? text.slice(0, 57) + '…' : text, detail: '', kind: 'text', children }
@@ -215,11 +245,11 @@ function defaultNode(el: Element, internal: boolean): LayerNode {
   return { ...base, label: drawingName ?? tag, kind: 'box', children }
 }
 
-function layerChildren(el: Element, internal = false): LayerNode[] {
+function layerChildren(el: Element, path: typeof elementPath, internal = false): LayerNode[] {
   const out: LayerNode[] = []
   for (const child of el.children) {
     /* an imported file's gradients and clips ride in a hidden defs host */
-    if (!HIDDEN_TAGS.has(child.tagName) && !child.hasAttribute(DOOP_ATTR.defs)) out.push(toNode(child, internal))
+    if (!HIDDEN_TAGS.has(child.tagName) && !child.hasAttribute(DOOP_ATTR.defs)) out.push(toNode(child, path, internal))
   }
   return out
 }
@@ -227,7 +257,7 @@ function layerChildren(el: Element, internal = false): LayerNode[] {
 /** The frame's layer tree: the body's children, in document order. */
 export function buildLayerTree(html: string): LayerNode[] {
   if (!html) return []
-  return layerChildren(readDocument(html).body)
+  return layerChildren(readDocument(html).body, createPathReader())
 }
 
 /* Every view of one frame's layers (the Layers panel, the element panel, the

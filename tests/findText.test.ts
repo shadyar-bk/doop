@@ -17,6 +17,12 @@ describe('findInRuns', () => {
     ])
   })
 
+  it('counts empty siblings and keeps the same path for text on either side of a child', () => {
+    const runs = textRuns(doc('<p></p><p id="a:b">first</p><p>before<b>bold</b>after</p>'))
+    const last = 'body:nth-of-type(1) > p:nth-of-type(3)'
+    expect(runs.map((run) => run.selector)).toEqual(['#' + CSS.escape('a:b'), last, last + ' > b:nth-of-type(1)', last])
+  })
+
   it('matches case when asked', () => {
     expect(findInHtml(html, 'Plan', { matchCase: true })).toHaveLength(1)
   })
