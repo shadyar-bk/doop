@@ -148,6 +148,14 @@ it('sends it through the app API under the same request id when the actor stays 
   ])
 })
 
+it('keeps a drag on the actor and preserves its request id on fallback', async () => {
+  answer = () => LOST
+  await api.moveFrame(frame.id, { x: 5 })
+  expect(sent).toHaveLength(2)
+  expect(saves).toHaveLength(1)
+  expect(saves[0]!.body).toMatchObject({ x: 5, requestId: sent[0]!.requestId })
+})
+
 it('sends it through the app API again under the same id while the server answers 503, after Retry-After', async () => {
   await api.updateFrame(frame.id, { x: 1 })
   sent = []

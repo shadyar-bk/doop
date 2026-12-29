@@ -133,6 +133,7 @@ describe.skipIf(!findBrowserPath())('a frame drag step', { timeout: 30_000 }, ()
     await dragToSnap()
     await page.mouse.up()
     for (const request of await Promise.all(moves)) {
+      expect(request.headers()['x-doop-ack-move']).toBe('1')
       const patch = JSON.parse(request.postData()!)
       expect(patch.x).toBe(200)
       expect(patch).not.toHaveProperty('width')

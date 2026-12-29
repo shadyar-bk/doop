@@ -273,6 +273,23 @@ describe('conditional frame saves', () => {
     return (await owner.post(`/api/canvases/${canvasId}/frames`, { name: 'Path', html: '<p>Original</p>' })).json()
   }
 
+  it('acknowledges only opted-in position saves and preserves the document and error replies', async () => {
+    const frame = await newFrame()
+    const path = `/api/frames/${frame.id}`
+    const move = (patch: object, client = owner) =>
+      client.req(path, { method: 'PATCH', headers: { 'x-doop-ack-move': '1' }, body: JSON.stringify(patch) })
+    expect(await (await move({ x: 10, y: 20, actor: { clientId: 'browser' } })).json()).toEqual({ ok: true })
+    const stale = await move({ x: 30, expectedUpdatedAt: frame.updatedAt })
+    expect(stale.status).toBe(409)
+    expect((await stale.json()).frame).toMatchObject({ x: 10, y: 20, html: frame.html })
+    expect((await move({ x: 'bad' })).status).toBe(400)
+    const stranger = await new Client(server).signUp('other-mover@test.dev', 'Other')
+    expect((await move({ x: 50 }, stranger)).status).toBe(403)
+    expect(await (await owner.patch(path, { y: 40 })).json()).toMatchObject({ x: 10, y: 40, html: frame.html })
+    expect(await (await move({ x: 60, requestId: 'retry' })).json()).toMatchObject({ x: 60, html: frame.html })
+    expect(await (await move({ x: 70, html: '<p>Edited</p>' })).json()).toMatchObject({ x: 70, html: '<p>Edited</p>' })
+  })
+
   it.each(['', 'large '.repeat(6000)])(
     'accepts only one of two simultaneous saves at the same version (#%#)',
     async (padding) => {

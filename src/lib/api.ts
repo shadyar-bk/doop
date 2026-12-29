@@ -466,7 +466,7 @@ export interface IntegrationsStatus {
 }
 import { getIdentity } from './identity'
 import { editorSession } from './editorSession'
-import { saveInOrder } from './saveOrder'
+import { hasPendingSave, saveInOrder } from './saveOrder'
 import { watchTheirSaves } from './theirSaves'
 
 function agentScope(workspaceId: string | undefined): string {
@@ -543,12 +543,11 @@ export function noticeFailure(fallback: string): (err: unknown) => void {
   return (err) => useStore.getState().pushNotice(errorMessage(err, fallback))
 }
 
+/* this client composes frames itself, so answers carry their source */
+const jsonHeaders = { 'Content-Type': 'application/json', [COMPOSES_HEADER]: '1' }
+
 export async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await reportedFetch(url, {
-    /* this client composes frames itself, so answers carry their source */
-    headers: { 'Content-Type': 'application/json', [COMPOSES_HEADER]: '1' },
-    ...init,
-  })
+  const res = await reportedFetch(url, { headers: jsonHeaders, ...init })
   if (!res.ok) throw new ApiError(res.status, await res.text(), retryAfterOf(res))
   return res.json()
 }
@@ -953,6 +952,27 @@ export const api = {
       actor: actor(),
     })
     return sendWhileBusy(() => req<Frame>(`/api/canvases/${canvasId}/frames`, { method: 'POST', body }))
+  },
+  /** A drag or alignment already applied locally. Older servers answer with the frame. */
+  moveFrame: async (frameId: string, position: Partial<Pick<Frame, 'x' | 'y'>>): Promise<void> => {
+    const canvas = useStore.getState().canvas
+    if (canvas?.frameStore === 'actor' || hasPendingSave(frameId)) {
+      await api.updateFrame(frameId, position)
+      return
+    }
+    const settled = beginLocalEdit(frameId)
+    try {
+      const overtaken = watchTheirSaves(frameId, canvas?.frames.find((frame) => frame.id === frameId)?.updatedAt)
+      await saveInOrder(frameId, position, undefined, sendWhileBusy, (fields) =>
+        req(`/api/frames/${frameId}`, {
+          method: 'PATCH',
+          headers: { ...jsonHeaders, 'x-doop-ack-move': '1' },
+          body: JSON.stringify({ ...fields, expectedUpdatedAt: overtaken(), actor: actor() }),
+        }),
+      )
+    } finally {
+      settled()
+    }
   },
   updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number, after?: Promise<void>) => {
     /* HTML made from a frame whose page this browser has not read (or holds

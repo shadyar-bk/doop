@@ -11,6 +11,12 @@ interface Save {
 /** by frame id, in the order they were made: each save on its way, and those made after it */
 const saves = new Map<string, Save[]>()
 
+/** An earlier save may take the answer of any later one on retry. Only the first
+ *  save in this queue can safely ask for less than a full frame. */
+export function hasPendingSave(frameId: string): boolean {
+  return saves.has(frameId)
+}
+
 /** Save `fields` of a frame through `repeat`, which calls what it is given each time the save is to be sent. Where
  *  later saves have taken all of the fields, nothing is sent and the last of them is the answer. A save made
  *  `against` a version goes whole every time: the server refuses it once a later one has landed. */

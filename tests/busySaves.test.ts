@@ -6,6 +6,8 @@ import { dropComment } from '../src/lib/commentMove'
 import { promptMakeComponent } from '../src/lib/components'
 import { editorSession, openEditorSession } from '../src/lib/editorSession'
 import { beginFrameSave } from '../src/lib/frameSaves'
+import { commitFrameGesture } from '../src/lib/frameMutations'
+import { settleSaves } from '../src/lib/editorMutation'
 import { useStore } from '../src/lib/store'
 import { noteTheirSave } from '../src/lib/theirSaves'
 
@@ -28,6 +30,7 @@ const frame: Frame = {
 
 interface Request {
   method: string
+  ack: boolean
   body: Record<string, unknown>
   take: () => void
   refuse: (status: number, headers?: Record<string, string>) => void
@@ -52,11 +55,13 @@ beforeEach(() => {
   openEditorSession('canvas-1')
   vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>
+    const ack = new Headers(init.headers).get('x-doop-ack-move') === '1'
     return new Promise<Response>((resolve) => {
       requests.push({
         method: init.method!,
+        ack,
         body,
-        take: () => resolve(Response.json({ ...frame, ...body, updatedAt: ++version })),
+        take: () => resolve(Response.json(ack ? { ok: true } : { ...frame, ...body, updatedAt: ++version })),
         refuse: (status, headers) => resolve(Response.json({ error: 'no' }, { status, headers })),
       })
     })
@@ -66,6 +71,52 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it('asks for just confirmation on a drag and retries only the position still owed', async () => {
+  commitFrameGesture([{ frameId: frame.id, before: frame, after: { x: 10, y: 20 } }])
+  const first = await request(0)
+  expect(first.ack).toBe(true)
+  const newer = api.updateFrame(frame.id, { x: 30 })
+  ;(await request(1)).take()
+  expect(await newer).toMatchObject({ x: 30, html: frame.html })
+  busy(first)
+  const retry = await request(2)
+  expect(retry.ack).toBe(true)
+  expect(fieldsOf(retry)).toEqual({ y: 20 })
+  retry.take()
+  await settleSaves(editorSession())
+})
+
+it('keeps the full reply when an earlier retry can inherit the last move, even through another save', async () => {
+  const older = api.updateFrame(frame.id, { x: 1 })
+  const middle = api.updateFrame(frame.id, { x: 2 })
+  const move = api.moveFrame(frame.id, { y: 3 })
+  ;(await request(1)).take()
+  await middle
+  ;(await request(2)).take()
+  await move
+  busy(await request(0))
+  expect(await older).toMatchObject({ html: frame.html, y: 3 })
+  expect(requests.map((r) => r.ack)).toEqual([false, false, false])
+})
+
+it('accepts an older server’s full answer and leaves a lost reply to the caller without replaying the move', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(frame)).mockRejectedValueOnce(new TypeError('offline'))
+  vi.stubGlobal('fetch', fetch)
+  await expect(api.moveFrame(frame.id, { x: 1 })).resolves.toBeUndefined()
+  await expect(api.moveFrame(frame.id, { x: 2 })).rejects.toThrow('offline')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('guards a retried move against a peer edit and passes on the conflict', async () => {
+  const moved = expect(api.moveFrame(frame.id, { x: 1 })).rejects.toMatchObject({ status: 409 })
+  noteTheirSave({ ...frame, updatedAt: 6 })
+  busy(await request(0))
+  const retry = await request(1)
+  expect(fieldsOf(retry)).toEqual({ x: 1, expectedUpdatedAt: frame.updatedAt })
+  retry.refuse(409)
+  await moved
 })
 
 it('sends a save again until the server takes it', async () => {
