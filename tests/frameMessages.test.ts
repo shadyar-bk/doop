@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
-import { onFrameMessage } from '../src/lib/frameBridge'
+import {
+  onFrameChange,
+  onFrameMessage,
+  onTextSelection,
+  registerFrameWindow,
+  unregisterFrameWindow,
+} from '../src/lib/frameBridge'
 
 /* onFrameMessage: a message from a frame's window reaches the subscriptions
    of that window, and only those, without asking every other frame's which
@@ -22,6 +28,56 @@ function subscribe(from: () => Window | null | undefined) {
 
 afterEach(() => {
   for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
+})
+
+it('routes panel updates and text selections only from the current window, even after replacement', () => {
+  const old = frameWindow()
+  const current = frameWindow()
+  const changed = vi.fn()
+  const selected = vi.fn()
+  const heard = subscribe(() => current)
+  unsubscribes.push(onFrameChange('a', changed), onTextSelection('a', selected))
+  registerFrameWindow('a', old)
+  registerFrameWindow('a', current)
+  unregisterFrameWindow('a', old)
+  expect(changed).toHaveBeenCalledTimes(2)
+  changed.mockClear()
+  post(old, 'doop:frame-updated')
+  post(old, 'doop:text-selection')
+  post(current, 'doop:text-selection')
+  expect(changed).not.toHaveBeenCalled()
+  expect(selected).toHaveBeenCalledOnce()
+  post(current, 'doop:frame-updated')
+  unregisterFrameWindow('a', current)
+  post(current, 'doop:frame-updated')
+  post(current, 'doop:text-selection')
+  expect(changed).toHaveBeenCalledOnce()
+  expect(selected).toHaveBeenCalledOnce()
+  expect(heard).toHaveBeenCalledTimes(4)
+})
+
+it('notifies panels in frame registration order, then still delivers messages when no panel is open', () => {
+  const win = frameWindow()
+  registerFrameWindow('a', win)
+  registerFrameWindow('b', win)
+  unsubscribes.push(
+    () => unregisterFrameWindow('a', win),
+    () => unregisterFrameWindow('b', win),
+  )
+  const order: string[] = []
+  const offB = onFrameChange('b', () => order.push('b'))
+  const offA = onFrameChange('a', () => order.push('a'))
+  unsubscribes.push(
+    onFrameMessage(
+      () => win,
+      () => order.push('message'),
+    ),
+  )
+  post(win, 'doop:frame-updated')
+  offB()
+  offA()
+  post(win, 'doop:frame-updated')
+  expect(order).toEqual(['a', 'b', 'message', 'message'])
 })
 
 it("reaches the sender's subscriptions only", () => {
