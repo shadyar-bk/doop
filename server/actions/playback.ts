@@ -5,7 +5,7 @@ import { store } from '../store.ts'
 import { htmlLoaded } from '../frameHtml.ts'
 import type { StreamRecord, StreamStore } from '../../shared/streamCommands.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
-import { broadcast, edit, setKey, dropKey } from './effects.ts'
+import { broadcast, edit, hasViewers, setKey, dropKey } from './effects.ts'
 import { endAutoTask } from './tasks.ts'
 
 /* ------------------------------------------------------------------ */
@@ -159,6 +159,8 @@ function tickFrames() {
     /* drain the rest evenly so the playback lands exactly at the deadline */
     const ticksLeft = Math.max(1, Math.ceil((r.deadline - now) / TICK_MS))
     r.shown = Math.min(total, r.shown + Math.ceil(remaining / ticksLeft))
+    /* Late joiners need the current position. Only build a partial document for an audience. */
+    if (r.shown < total && hasViewers?.(frame.canvasId) === false) continue
     broadcast(frame.canvasId, {
       type: 'frame:updated',
       frame: { ...frame, html: revealedHtml(frame, r.shown) },
