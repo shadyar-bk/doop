@@ -97,9 +97,16 @@ function shownCss(html: string): { sheets: string[]; inline: string[] } {
  *  places, each once. */
 export function styleIn(html: string): { colors: string[]; fonts: string[] } {
   const { sheets, inline } = shownCss(html)
-  const colors = new Set([
-    ...sheets.flatMap((sheet) => [...hexesIn(sheet, { sheet: true })]),
-    ...inline.flatMap((style) => [...hexesIn(style, { sheet: false })]),
-  ])
-  return { colors: [...colors], fonts: [...new Set([...sheets, ...inline].flatMap((block) => [...fontsIn(block)]))] }
+  const colors = new Set<string>()
+  const fonts = new Set<string>()
+  // The same text can name different colors in a sheet and in an attribute.
+  function collect(blocks: string[], options: { sheet: boolean }) {
+    for (const block of new Set(blocks)) {
+      for (const color of hexesIn(block, options)) colors.add(color)
+      for (const font of fontsIn(block)) fonts.add(font)
+    }
+  }
+  collect(sheets, { sheet: true })
+  collect(inline, { sheet: false })
+  return { colors: [...colors], fonts: [...fonts] }
 }
