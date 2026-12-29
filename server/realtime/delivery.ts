@@ -27,11 +27,11 @@ export function discardMessages(ws: WebSocket): void {
   heldChars.delete(ws)
 }
 
-export function send(ws: WebSocket, msg: ServerMessage) {
+export function send(ws: WebSocket, msg: ServerMessage, encode: (msg: ServerMessage) => string = JSON.stringify) {
   if (ws.readyState !== WebSocket.OPEN) return
   const waiting = held.get(ws)
-  if (!waiting) return ws.send(JSON.stringify(msg))
-  const data = JSON.stringify(msg)
+  const data = encode(msg)
+  if (!waiting) return ws.send(data)
   const chars = (heldChars.get(ws) ?? 0) + data.length
   /* too much waiting (a long stream while the database is slow): it rejoins rather than piling up */
   if (chars > MAX_HELD_CHARS) {

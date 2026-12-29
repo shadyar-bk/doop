@@ -46,10 +46,15 @@ export function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?
   /* composed once for the connections that cannot compose, however many they are */
   let legacy: LegacyFrame | undefined
   const composed = (frame: WireFrame) => (legacy ??= legacyFrameOf(canvasId, frame))
+  /* Only viewers getting the original message share its JSON. Guest redactions,
+     metadata and composed frames are separate messages. */
+  let original: string | undefined
+  const encode = (outgoing: ServerMessage) =>
+    outgoing === msg ? (original ??= JSON.stringify(msg)) : JSON.stringify(outgoing)
   for (const c of room(canvasId)) {
     if (excludeClientId && c.presence.clientId === excludeClientId) continue
     const shown = c.userId ? msg : forGuest(msg)
-    if (shown) send(c.ws, forPages(c, shown, composed))
+    if (shown) send(c.ws, forPages(c, shown, composed), encode)
   }
   if (msg.type === 'tokens' || msg.type === 'component')
     sharedChanges.set(canvasId, (sharedChanges.get(canvasId) ?? 0) + 1)
