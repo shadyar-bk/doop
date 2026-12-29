@@ -608,6 +608,40 @@ it('reads again the frames using a component that changed, and a frame the serve
   await until(() => htmlOf('b') === '<p>b rendered again</p>')
 })
 
+it.each(['component', 'commit'])('shares frame lookups for a large %s change during a save', async (change) => {
+  const ids = Array.from({ length: 64 }, (_, i) => 'f' + i)
+  const html = '<div data-doop-instance="btn">old</div>'
+  for (const id of ids) held.set(id, frame(id, 'p1', html))
+  await open()
+  await until(() => htmlOf('f0') === html)
+  holdReads = true
+  const finish = beginLocalEdit('f0')
+  const canvas = useStore.getState().canvas!
+  let visits = 0
+  const frames = canvas.frames.map((f) => ({
+    ...f,
+    get id() {
+      visits++
+      return f.id
+    },
+  }))
+  useStore.setState({ canvas: { ...canvas, frames } })
+  for (const id of ids) held.set(id, frame(id, 'p1', '<p>new</p>', 2))
+
+  if (change === 'component')
+    roomSays({ type: 'component', id: 'btn', component: null, actor: { name: 'x', kind: 'agent', color: '#000' } })
+  else actor!.deliver(event(ids.map((id) => ({ id, change: 'updated', updatedAt: 2, htmlChanged: true }))))
+  expect(visits).toBeLessThan(5 * frames.length)
+  expect(heldReads[0]!.ids).toEqual(ids)
+  actor!.deliver(answer(heldReads.shift()!))
+  expect(htmlOf('f0')).toBe(html)
+  expect(htmlOf('f1')).toBe('<p>new</p>')
+  finish()
+  expect(heldReads[0]!.ids).toEqual(['f0'])
+  actor!.deliver(answer(heldReads.shift()!))
+  expect(htmlOf('f0')).toBe('<p>new</p>')
+})
+
 it('shows a stream’s chunks from the room, heals a partial read, and reads the end from the actor', async () => {
   held.set('a', frame('a', 'p1', '<p>partial</p><script>half'))
   streaming.add('a')
