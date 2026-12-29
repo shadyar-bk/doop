@@ -89,6 +89,8 @@ export function disconnect() {
   cancelRetry()
   socket?.close()
   socket = null
+  /* The superseded socket's onclose won't clear its cursors. */
+  useStore.getState().setConnected(false)
 }
 
 export function sendWs(msg: ClientMessage) {

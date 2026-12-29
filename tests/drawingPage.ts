@@ -13,6 +13,7 @@ import type { ImportedSvg } from '../src/lib/svgImport'
 declare global {
   interface Window {
     drawingHarness: {
+      store: typeof import('../src/lib/store').useStore
       seed: (canvas: Canvas) => void
       comments: (comments: ElementComment[]) => void
       viewport: (viewport: { x: number; y: number; zoom: number }) => void

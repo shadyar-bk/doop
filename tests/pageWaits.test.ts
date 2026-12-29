@@ -36,7 +36,7 @@ vi.stubGlobal(
   },
 )
 
-const { useStore } = await import('../src/lib/store')
+const { usePeerCursors, useStore } = await import('../src/lib/store')
 const { openEditorSession } = await import('../src/lib/editorSession')
 const { frameHtmlReady } = await import('../src/lib/pages')
 const { connect, disconnect, loadFramePages, loadPages, showFrames } = await import('../src/lib/ws')
@@ -120,6 +120,25 @@ async function retry(after: number) {
   await vi.advanceTimersByTimeAsync(1)
   expect(room.socket).not.toBe(before)
 }
+
+it('ignores an old socket’s cursor when the same peer is on the next tab', async () => {
+  await join([home], ['first'])
+  const presence = { clientId: 'peer', name: 'Ada', color: '#123', kind: 'user' } as const
+  const move = { type: 'cursor', clientId: 'peer', x: 10, y: 20 } as const
+  deliver({ type: 'presence:join', presence })
+  deliver(move)
+  expect(usePeerCursors.getState().peer).toEqual({ x: 10, y: 20 })
+  const previous = room.socket
+  disconnect()
+  expect(usePeerCursors.getState()).toEqual({})
+
+  await join([home], ['first'])
+  deliver({ type: 'presence:join', presence })
+  previous!.onmessage!({ data: JSON.stringify(move) })
+  expect(usePeerCursors.getState()).toEqual({})
+  deliver({ ...move, x: 30 })
+  expect(usePeerCursors.getState().peer).toEqual({ x: 30, y: 20 })
+})
 
 it('keeps a pending page read when a previous connection retries', async () => {
   await join([home, card], ['first'])

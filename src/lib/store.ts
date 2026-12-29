@@ -79,7 +79,6 @@ type SelectionOptions = { keepInspector?: boolean }
 export interface State {
   canvas: ClientCanvas | null
   presences: Record<string, Presence>
-  cursors: Record<string, { x: number; y: number }>
   /** peers' cameras, keyed by clientId. Kept out of `presences` on purpose:
    *  a camera moves many times a second, and a new presences map re-renders
    *  components that read the whole roster. */
@@ -505,6 +504,19 @@ function withComments(state: State, comments: ElementComment[]) {
   }
 }
 
+/* Like the camera, a peer's pointer moves many times a second. Only the cursor
+   overlay and the Stage's follow loop need to hear about each step. */
+export const usePeerCursors = create<Record<string, NonNullable<Presence['cursor']>>>(() => ({}))
+
+/* A join carries a snapshot. A returning client can have the same id but
+   no cursor or camera yet. */
+function peerSnapshot<T>(current: Record<string, T>, id: string, value?: T) {
+  if (value) return { ...current, [id]: value }
+  if (!Object.hasOwn(current, id)) return current
+  const { [id]: _dropped, ...rest } = current
+  return rest
+}
+
 export const useStore = create<State>((set, get) => ({
   canvas: null,
   activePageId: null,
@@ -512,7 +524,6 @@ export const useStore = create<State>((set, get) => ({
   pendingFrames: {},
   pageBackgroundPreview: null,
   presences: {},
-  cursors: {},
   peerViewports: {},
   activity: [],
   activityRead: false,
@@ -570,7 +581,8 @@ export const useStore = create<State>((set, get) => ({
   flashes: {},
   streams: {},
 
-  setCanvas: (wire, loadedPageIds, deferred) =>
+  setCanvas: (wire, loadedPageIds, deferred) => {
+    if (wire?.id !== get().canvas?.id) usePeerCursors.setState({}, true)
     set((s) => {
       // On rejoin many frames arrive without HTML. Index the previous snapshot
       // once, and only when a frame needs it.
@@ -600,6 +612,8 @@ export const useStore = create<State>((set, get) => ({
                 )
               : {},
         ...(canvas?.id !== s.canvas?.id && {
+          presences: {},
+          peerViewports: {},
           commentReplyDrafts: {},
           openCommentThreadId: null,
           flyTo: null,
@@ -632,7 +646,8 @@ export const useStore = create<State>((set, get) => ({
               )
           : null,
       }
-    }),
+    })
+  },
   setPageFrames: (pageId, frames) =>
     set((s) => {
       if (!s.canvas) return {}
@@ -718,11 +733,15 @@ export const useStore = create<State>((set, get) => ({
           : {}),
       }
     }),
-  setConnected: (connected) => set({ connected }),
+  setConnected: (connected) => {
+    if (!connected) usePeerCursors.setState({}, true)
+    set({ connected })
+  },
   setCanvasNotFound: (canvasNotFound) => set({ canvasNotFound }),
   setSignInRequired: (signInRequired) => set({ signInRequired }),
   setUpdateReady: (updateReady) => set({ updateReady }),
-  setPresences: (list) =>
+  setPresences: (list) => {
+    usePeerCursors.setState(Object.fromEntries(list.flatMap((p) => (p.cursor ? [[p.clientId, p.cursor]] : []))), true)
     set((s) => ({
       presences: Object.fromEntries(list.map((p) => [p.clientId, p])),
       peerViewports: Object.fromEntries(list.flatMap((p) => (p.viewport ? [[p.clientId, p.viewport]] : []))),
@@ -733,19 +752,21 @@ export const useStore = create<State>((set, get) => ({
           ? { followedAgent: s.presences[s.following] ?? s.followedAgent }
           : UNFOLLOW
         : {}),
-    })),
-  upsertPresence: (p) =>
+    }))
+  },
+  upsertPresence: (p) => {
+    usePeerCursors.setState((cursors) => peerSnapshot(cursors, p.clientId, p.cursor), true)
     set((s) => ({
       presences: { ...s.presences, [p.clientId]: p },
-      ...(p.viewport ? { peerViewports: { ...s.peerViewports, [p.clientId]: p.viewport } } : {}),
-    })),
-  removePresence: (clientId) =>
+      peerViewports: peerSnapshot(s.peerViewports, p.clientId, p.viewport),
+    }))
+  },
+  removePresence: (clientId) => {
+    usePeerCursors.setState((cursors) => peerSnapshot(cursors, clientId), true)
     set((s) => {
       const presences = { ...s.presences }
-      const cursors = { ...s.cursors }
       const peerViewports = { ...s.peerViewports }
       delete presences[clientId]
-      delete cursors[clientId]
       delete peerViewports[clientId]
       /* the person we were following left: nothing to track any more. An
          agent leaves the roster whenever it goes idle and is still followed,
@@ -756,8 +777,9 @@ export const useStore = create<State>((set, get) => ({
           : s.followedAgent?.clientId === clientId
             ? { followedAgent: s.presences[clientId] ?? s.followedAgent }
             : UNFOLLOW
-      return { presences, cursors, peerViewports, ...leader }
-    }),
+      return { presences, peerViewports, ...leader }
+    })
+  },
   setPeerViewport: (clientId, viewport) =>
     set((s) => (s.presences[clientId] ? { peerViewports: { ...s.peerViewports, [clientId]: viewport } } : {})),
   setFollowing: (following) => {
@@ -767,7 +789,9 @@ export const useStore = create<State>((set, get) => ({
     set({ following: leader || !following ? following : null, followedAgent: leader?.kind === 'agent' ? leader : null })
   },
   setViewportFollowing: (viewport) => useCamera.setState({ viewport, source: 'follow' }),
-  setCursor: (clientId, x, y) => set((s) => ({ cursors: { ...s.cursors, [clientId]: { x, y } } })),
+  setCursor: (clientId, x, y) => {
+    if (Object.hasOwn(get().presences, clientId)) usePeerCursors.setState({ [clientId]: { x, y } })
+  },
   setEditing: (clientId, frameId) =>
     set((s) => {
       const p = s.presences[clientId]

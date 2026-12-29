@@ -97,7 +97,6 @@ describe('following an agent', () => {
   function seed() {
     useStore.setState({
       canvas: { id: 'c', name: 'c', frames: [frame('f1'), frame('f2', 400)] } as unknown as Canvas,
-      cursors: {},
       streams: {},
       tasks: [],
       following: null,
