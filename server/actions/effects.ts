@@ -26,14 +26,22 @@ type AgentTouch = (
 let send: Broadcast = () => {}
 /* the canvases with a room open (server/realtime/rooms.ts): a notice for many canvases goes to those only */
 export let openRooms: () => Iterable<string> = () => []
+/* Only a broadcaster that knows its audience can rule out viewers for a playback tick. */
+export let hasViewers: ((canvasId: string) => boolean) | undefined
 /* presence is a heartbeat, not a write: it is never queued, so a tool call that takes long
    shows its agent alive from its first moment */
 export let agentTouch: AgentTouch = () => {}
 
-export function wire(b: Broadcast, t: AgentTouch, rooms: () => Iterable<string> = () => []) {
+export function wire(
+  b: Broadcast,
+  t: AgentTouch,
+  rooms: () => Iterable<string> = () => [],
+  viewers?: (canvasId: string) => boolean,
+) {
   send = b
   agentTouch = t
   openRooms = rooms
+  hasViewers = viewers
 }
 
 /* Effects leave the process after commit. A refused write drops them and
