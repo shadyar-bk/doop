@@ -1,7 +1,7 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { pagePerTest } from './browser'
+import { frameBarrier, pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 declare global {
@@ -40,7 +40,7 @@ describe.skipIf(!findBrowserPath())('parses of a frame with a layer selected', (
 
   const parses = () => page.evaluate(() => window.frameParses)
   const reset = () => page.evaluate(() => void (window.frameParses = 0))
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 500))
+  const settled = () => frameBarrier(page, 'iframe[title="Board"]')
 
   it('parses the frame once for a save from the element panel', async () => {
     const saves: string[] = []
@@ -52,6 +52,11 @@ describe.skipIf(!findBrowserPath())('parses of a frame with a layer selected', (
     await reset()
     await page.keyboard.press('Enter')
     await expect.poll(() => saves.length).toBe(1)
+    const doc = (await (await page.$('iframe[title="Board"]'))!.contentFrame())!
+    await doc.waitForFunction(() => {
+      const layer = document.querySelector('#a')
+      return layer && getComputedStyle(layer).backgroundColor === 'rgb(255, 255, 0)'
+    })
     await settled()
     expect(await parses()).toBe(1)
   })
@@ -70,6 +75,8 @@ describe.skipIf(!findBrowserPath())('parses of a frame with a layer selected', (
     await reset()
     for (let x = 401; x <= 410; x++) await page.evaluate((x) => window.canvasPageHarness.patchFrame('g', { x }), x)
     await page.evaluate(() => window.canvasPageHarness.patchFrame('g', { html: '<body>edited</body>' }))
+    const doc = (await (await page.$('iframe[title="Other"]'))!.contentFrame())!
+    await doc.waitForFunction(() => document.body?.innerText === 'edited')
     await settled()
     expect(await parses()).toBe(0)
   })
