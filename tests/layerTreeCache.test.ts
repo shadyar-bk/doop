@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { componentContextOf } from '../src/lib/components'
 import {
+  buildLayerTree,
   elementHtml,
+  elementPath,
   holdingLayerTrees,
   isElementHidden,
   isElementLocked,
@@ -14,6 +16,36 @@ import {
 
 const page = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`
 const P = 'p:nth-of-type(1)'
+
+describe('layer paths', () => {
+  it('counts skipped and id-bearing siblings and restarts at each escaped id', () => {
+    const html = page(
+      '<section id="a:b"><DIV data-doop-defs></DIV><div id="a.b"><i>one</i></div>' +
+        '<script>skip</script><span></span><div><i>two</i><b></b><I>three</I></div></section>',
+    )
+    const doc = readDocument(html)
+    const [section] = buildLayerTree(html)
+    const visible = section!.children.flatMap((child) => [child, ...child.children])
+    expect([section!, ...visible].map((node) => node.selector)).toEqual(
+      [...doc.querySelectorAll('section, div:not([data-doop-defs]), span, i, b')].map(elementPath),
+    )
+  })
+
+  it('avoids rescanning earlier siblings and numbers them afresh after an edit', () => {
+    const frame = { id: 'wide', html: page('<p></p>'.repeat(200) + '<p><b>end</b></p>') }
+    const last = () => layerTreeOf(frame).at(-1)!.children[0]!.selector
+    readDocument(frame.html)
+    const previous = vi.spyOn(Element.prototype, 'previousElementSibling', 'get')
+    try {
+      expect(last()).toBe('body:nth-of-type(1) > p:nth-of-type(201) > b:nth-of-type(1)')
+      expect(previous.mock.calls.length).toBeLessThan(2000)
+    } finally {
+      previous.mockRestore()
+    }
+    frame.html = page('<p><b>end</b></p>')
+    expect(last()).toBe('body:nth-of-type(1) > p:nth-of-type(1) > b:nth-of-type(1)')
+  })
+})
 
 describe('one parse per frame HTML', () => {
   let parses: MockInstance

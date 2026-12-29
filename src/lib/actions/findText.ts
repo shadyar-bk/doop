@@ -3,7 +3,7 @@
    find does it across a styled run, it is two matches here, which is what a
    replace can change safely). Pure: HTML in, matches or HTML out. */
 
-import { elementPath, readDocument } from '../layers'
+import { createPathReader, readDocument } from '../layers'
 import { USE_TAG } from '../../../shared/components'
 import { DOOP_ATTR } from '../../../shared/doopAttrs'
 
@@ -91,9 +91,10 @@ function textBefore(text: string, at: number): string {
 /** Every text node of the frame, in reading order. */
 export function textRuns(html: string): TextRun[] {
   if (!html) return []
+  const path = createPathReader()
   return textNodes(readDocument(html)).flatMap((node) =>
     node.parentElement && node.data.trim()
-      ? [{ selector: elementPath(node.parentElement), text: node.data, locked: isLocked(node) }]
+      ? [{ selector: path(node.parentElement), text: node.data, locked: isLocked(node) }]
       : [],
   )
 }
