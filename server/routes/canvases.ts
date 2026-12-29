@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
-import { viewMode } from '../../shared/frameViews.ts'
+import { maxFrameViewBytes, viewMode } from '../../shared/frameViews.ts'
 import { firstPage, sentWhole, frameView, viewPage, viewQuery } from '../frameViews.ts'
 import { resourcesOf } from '../frameCompose.ts'
 import { writtenFrames } from '../writeOut.ts'
@@ -55,6 +55,22 @@ import { joinMark } from '../realtime/access.ts'
 import { loadActorTicket, loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
 
 const gzipPage = promisify(gzip)
+let pendingGzipBytes = 0
+
+// Don't queue a burst of large, poorly compressible views in the shared worker pool.
+// Allow two maximum-sized views, or many ordinary viewport batches, to run together.
+async function compressPage(body: Buffer, signal: AbortSignal, allowPlain: boolean) {
+  const options = { level: 3, signal }
+  pendingGzipBytes += body.length
+  try {
+    const zipped = await gzipPage(body, options)
+    if (!allowPlain || zipped.length < body.length) return zipped
+  } catch (error) {
+    if (!signal.aborted) throw error
+  } finally {
+    pendingGzipBytes -= body.length
+  }
+}
 
 export function mountCanvasResourceRoutes(app: express.Express): void {
   /* the custom agents a canvas's team has: its workspace's, or its owner's (the
@@ -260,15 +276,17 @@ export function mountCanvasRoutes(app: express.Express): void {
     if (res.closed) return
 
     const body = Buffer.from(JSON.stringify(page))
-    const compress =
+    const eligible =
       body.length >= 1024 &&
       req.method !== 'HEAD' &&
       !res.hasHeader('Content-Encoding') &&
       req.acceptsEncodings('gzip', 'identity') === 'gzip'
-    const zipped = compress ? await gzipPage(body, { level: 3 }) : undefined
-    // Both compaction and gzip give membership and the actor revision time to change.
-    if (compact || zipped) {
-      if (res.closed || !(await requireCanvas(req, res, canvas.id, 'view'))) return
+    const allowPlain = eligible && !!req.acceptsEncodings('identity')
+    const compress = eligible && (!allowPlain || pendingGzipBytes + body.length <= 2 * maxFrameViewBytes)
+    const zipped = compress ? await compressPage(body, req.signal, allowPlain) : undefined
+    // Recheck after either wait, even if gzip wasn't smaller and we send the original.
+    if (compact || compress) {
+      if (res.closed || req.signal.aborted || !(await requireCanvas(req, res, canvas.id, 'view'))) return
       if (res.closed) return
       if (store.getCanvas(canvas.id) !== canvas) return res.status(404).json({ error: 'not found' })
     }
