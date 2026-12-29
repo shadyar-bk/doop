@@ -5,6 +5,7 @@ import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
 import { useStore } from './store'
 import { upsertRoomFrame } from './ws'
+import { findPageFrame } from './pages'
 import { pageBackground } from '../../shared/pageBackground'
 import { guidesLeaving, recordPageBackground, recordPageCopy, recordPages, recordUpdates } from './history'
 
@@ -62,7 +63,7 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
        moved on past this response is left alone */
     if (samePages(canvasPages(state.canvas), expected)) state.setPages(copy.pages, canvas.id)
     for (const frame of copy.frames) {
-      const local = state.canvas.frames.find((f) => f.id === frame.id)
+      const local = findPageFrame(state.canvas.frames, frame.id)
       if (local && local.updatedAt >= frame.updatedAt) continue
       if (frame.html === undefined) upsertRoomFrame(frame)
       else state.upsertFrame(frame)
