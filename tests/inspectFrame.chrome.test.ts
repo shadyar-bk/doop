@@ -117,6 +117,46 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     ])
   }, 30_000)
 
+  it('finds the first clipped text in each nested box without consuming a sibling’s text', async () => {
+    const result = await inspectFrame(
+      frame(`
+      <style>
+        .clip { overflow:hidden; width:70px; white-space:nowrap }
+        .wide { display:block; width:180px }
+      </style>
+      <div>Before</div>
+      <div class="clip" id="outer">
+        <span hidden>Hidden</span><span>Fits</span>
+        <div class="clip" id="inner"><span class="wide">First</span><span class="wide">Second</span></div>
+      </div>
+      <div class="clip">Fits</div>
+      <div class="clip" data-doop-id="last">Another long label</div>`),
+    )
+    expect(result.problems.map(({ type, selector, text }) => [type, selector, text])).toEqual([
+      ['clipped', '#outer', 'First'],
+      ['clipped', '#inner', 'First'],
+      ['clipped', '[data-doop-id="last"]', 'Another long label'],
+    ])
+  }, 30_000)
+
+  it('counts off-frame, clipped and overlapping text after the first 30 findings', async () => {
+    const rows = Array.from({ length: 32 }, (_, i) => `<li>Long label ${i}</li>`).join('')
+    const result = await inspectFrame(
+      frame(`
+      <style>
+        ul { margin:0; padding:0; list-style:none }
+        li { margin-left:380px; width:40px; white-space:nowrap; overflow:hidden; line-height:20px }
+        span { position:absolute; top:0; left:0 }
+      </style>
+      <ul>${rows}</ul><span>One</span><span>Two</span>`),
+    )
+    // Each row is off the right edge and clipped, plus one grouped bottom report and one overlap.
+    expect(result.problemCount).toBe(32 * 2 + 2)
+    expect(result.problems.map(({ type, selector }) => [type, selector])).toEqual(
+      Array.from({ length: 30 }, (_, i) => ['off-frame', `body > ul > li:nth-of-type(${i + 1})`]),
+    )
+  }, 30_000)
+
   it('returns every match of every asked-for selector, past the outline’s 64', async () => {
     const rows = ['a', 'b', 'c', 'd']
       .map((group) =>

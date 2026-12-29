@@ -579,10 +579,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
          control, never one inside the other. */
         const problems: InspectionProblem[] = []
         let problemCount = 0
-        const report = (problem: InspectionProblem) => {
-          problemCount++
-          if (problems.length < maxProblems) problems.push(problem)
-        }
+        /* Count every finding, but only build selectors and details for the ones we return. */
+        const countProblem = () => ++problemCount <= maxProblems
         const ownText = (el: Element) =>
           Array.from(el.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && !!node.textContent?.trim())
 
@@ -618,8 +616,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             box.x < -1 && `${-box.x}px past the left edge`,
             box.x + box.width > frameWidth + 1 && `${box.x + box.width - frameWidth}px past the right edge`,
           ].filter(Boolean)
-          if (sides.length)
-            report({
+          if (sides.length && countProblem())
+            problems.push({
               type: 'off-frame',
               selector: selectorFor(el),
               text: cleanText(el.innerText, 80),
@@ -632,8 +630,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             if (!below || box.y < below.box.y) below = { el, box }
           }
         }
-        if (below)
-          report({
+        if (below && countProblem())
+          problems.push({
             type: 'off-frame',
             selector: selectorFor(below.el),
             text: cleanText(below.el.innerText, 80),
@@ -643,24 +641,34 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             }, from this one down): raise the frame's height or shorten the content`,
           })
         /* text its own box cuts off; an image a rounded card crops is meant to be */
+        /* Both lists are in document order. Each subtree's text is contiguous, starting
+           at the current cursor. Only advance past the element itself, since descendants
+           may also be clipped by a nested box. */
         const texts = leaves.filter(ownText)
+        let nextText = 0
         for (const el of all) {
-          const { style } = measure(el)
+          const start = nextText
+          if (texts[nextText] === el) nextText++
+          const { style, rect: bounds } = measure(el)
           if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
           if (['auto', 'scroll'].includes(style.overflowX) || ['auto', 'scroll'].includes(style.overflowY)) continue
-          const bounds = el.getBoundingClientRect()
-          const cut = texts.find((text) => {
-            if (text !== el && !el.contains(text)) return false
-            const rect = text.getBoundingClientRect()
-            return (
+          let cut: HTMLElement | undefined
+          for (let i = start; i < texts.length; i++) {
+            const text = texts[i]!
+            if (!el.contains(text)) break
+            const { rect } = measure(text)
+            if (
               rect.right > bounds.right + 1 ||
               rect.bottom > bounds.bottom + 1 ||
               rect.left < bounds.left - 1 ||
               (text === el && (text.scrollWidth > text.clientWidth + 1 || text.scrollHeight > text.clientHeight + 1))
-            )
-          })
-          if (!cut) continue
-          report({
+            ) {
+              cut = text
+              break
+            }
+          }
+          if (!cut || !countProblem()) continue
+          problems.push({
             type: 'clipped',
             selector: selectorFor(el),
             text: cleanText(cut.innerText, 80),
@@ -702,8 +710,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             const b = sized[j]!
             if (a.el.contains(b.el) || b.el.contains(a.el)) continue
             const hit = overlapOf(a.lines, b.lines)
-            if (!hit) continue
-            report({
+            if (!hit || !countProblem()) continue
+            problems.push({
               type: 'overlap',
               selector: selectorFor(a.el),
               other: selectorFor(b.el),
@@ -782,11 +790,8 @@ async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Pro
             .filter(([side, opposite, tolerance]) => past[side] > tolerance && past[opposite] <= tolerance)
             .map(([side]) => `${Math.round(past[side])}px past the ${side} edge`)
           if (!sides.length || !el.checkVisibility({ opacityProperty: true })) return false
-          if (problems.length >= maxProblems) {
-            problemCount++
-            return true
-          }
-          report({
+          if (!countProblem()) return true
+          problems.push({
             type: 'overflow',
             selector: selectorFor(el),
             ...(holder.el === el ? {} : { other: selectorFor(holder.el) }),
