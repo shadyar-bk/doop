@@ -3,8 +3,10 @@ import type { Canvas, Frame } from '../shared/types.ts'
 
 /* every write the store asks the database for, in order */
 const writes = vi.hoisted(() => [] as string[])
+const insertCanvas = vi.hoisted(() => vi.fn<(canvas: Canvas) => Promise<void>>())
 
 vi.mock('../server/db/persist.ts', () => ({
+  insertCanvas,
   saveCanvas: (c: Canvas) => void writes.push(`canvas:${c.id}`),
   deleteCanvas: (id: string) => void writes.push(`delete-canvas:${id}`),
   refreshAssetRefs: () => {},
@@ -21,7 +23,9 @@ vi.mock('../server/db/persist.ts', () => ({
 }))
 
 import { blankComponent } from '../server/components.ts'
-import { savepoint, transaction, WriteBoundaryError } from '../server/journal.ts'
+import { htmlLoaded, unloadHtml } from '../server/frameHtml.ts'
+import { postgresBackend } from '../server/postgresBackend.ts'
+import { openTransaction, savepoint, transaction, WriteBoundaryError } from '../server/journal.ts'
 import { store } from '../server/store.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -187,6 +191,16 @@ describe('a transaction that is refused', () => {
 })
 
 describe('an undo and a write someone else made meanwhile', () => {
+  it('keeps a replacement with the same id when the original creation rolls back', () => {
+    const request = openTransaction()
+    const made = request.run(() => store.createFrame(canvas.id, { name: 'Mine' }, 'Ada')!)
+    store.deleteFrame(made.id)
+    const replacement = store.adoptFrame(canvas.id, { ...made, name: 'Theirs' })!
+    request.rollback()
+    expect(store.getFrame(made.id)).toBe(replacement)
+    expect(canvas.frames).toContain(replacement)
+  })
+
   it('leaves a frame that was written again since, and stores it once more when it does go back', async () => {
     /* refused after an await during which another request wrote the same frame */
     await expect(
@@ -236,6 +250,149 @@ describe('an undo and a write someone else made meanwhile', () => {
     release()
     await expect(mine).rejects.toThrow('refused')
     expect(store.getComponents(canvas.id)).toEqual([theirs])
+  })
+})
+
+it('releases frames made while a new canvas was waiting for a failed insert', async () => {
+  insertCanvas.mockRejectedValueOnce(new Error('refused'))
+  const saving = store.createStoredCanvas('New')
+  const [pending] = insertCanvas.mock.calls[0]!
+  const made = store.createFrame(pending.id, { name: 'Pending' }, 'Ada')!
+  await expect(saving).rejects.toMatchObject({ code: 'access_not_saved' })
+  expect(store.getFrame(made.id)).toBeUndefined()
+  expect(store.createFrame(canvas.id, { id: made.id, name: 'Reused' }, 'Ada')).toBeDefined()
+})
+
+it('replaces the frames of a reloaded canvas and releases ids it no longer holds', async () => {
+  const gone = store.createFrame(canvas.id, { name: 'Gone' }, 'Ada')!
+  const current = { ...frame, name: 'Current' }
+  const reloaded = { ...canvas, frames: [current] }
+  store.init([reloaded])
+  expect(store.getFrame(frame.id)).toBe(current)
+  expect(store.getFrame(gone.id)).toBeUndefined()
+
+  const other = store.createCanvas('Other')
+  const reused = store.createFrame(other.id, { id: gone.id, name: 'Reused' }, 'Grace')!
+  expect(reused).toBeDefined()
+  expect(store.getFrame(gone.id)).toBe(reused)
+  expect(store.createFrame(other.id, { id: frame.id, name: 'Duplicate' }, 'Grace')).toBeUndefined()
+  expect(store.adoptFrame(other.id, frame)).toBeUndefined()
+  expect(store.setThumbnail(other.id, frame.id)).toBeUndefined()
+  const reader = await store.frameViewReader(reloaded, [frame.id, gone.id], () => false)
+  expect(reader.read(frame.id)).toBe(current)
+  expect(reader.read(gone.id)).toBeUndefined()
+})
+
+describe('frame ownership', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('keeps the same live frame through a page move and its rollback', async () => {
+    const pageId = frame.pageId
+    store.setPages(canvas.id, [...canvasPages(canvas), { id: 'later', name: 'Later' }])
+    const reader = await store.frameViewReader(canvas, [frame.id], () => false)
+    const request = openTransaction()
+    request.run(() => store.updateFrame(frame.id, { pageId: 'later' }, 'Ada'))
+    expect(reader.read(frame.id)).toBe(frame)
+    expect(frame.pageId).toBe('later')
+    request.rollback()
+    expect(reader.read(frame.id)).toBe(frame)
+    expect(frame.pageId).toBe(pageId)
+  })
+
+  it('leaves the owner indexed when a foreign frame is removed with another canvas', () => {
+    const other = store.createCanvas('Other')
+    store.canvases.set(other.id, { ...other, frames: [frame] })
+    store.canvases.delete(other.id)
+    expect(store.getFrame(frame.id)).toBe(frame)
+  })
+
+  it('does not restore a second copy of a frame claimed while a canvas deletion was pending', () => {
+    const other = store.createCanvas('Other')
+    const kept = store.createFrame(canvas.id, { name: 'Kept' }, 'Ada')!
+    const request = openTransaction()
+    request.run(() => store.deleteCanvas(canvas.id))
+    const moved = store.adoptFrame(other.id, frame)!
+    request.rollback()
+    expect(store.getFrame(frame.id)).toBe(moved)
+    expect(canvas.frames).toEqual([kept])
+    expect(store.getFrame(kept.id)).toBe(kept)
+  })
+
+  it('does not follow a reused id into another canvas while opening a frame', async () => {
+    const other = store.createCanvas('Other')
+    const opening = store.openFrame(frame.id)
+    store.deleteFrame(frame.id)
+    store.adoptFrame(other.id, frame)
+    expect(await opening).toBeUndefined()
+  })
+
+  it('does not follow a reused id into another canvas while loading its page', async () => {
+    const other = store.createCanvas('Other')
+    const load = vi.spyOn(store, 'loadForFrames').mockImplementationOnce(async () => {
+      store.deleteFrame(frame.id)
+      store.adoptFrame(other.id, frame)
+      return canvas
+    })
+    expect(await store.loadFrame(frame.id)).toBeUndefined()
+    expect(load).toHaveBeenCalledOnce()
+  })
+
+  it('does not put a delayed render into a replacement or render a different canvas', async () => {
+    const other = store.createCanvas('Other')
+    const source = { ...frame }
+    unloadHtml(frame)
+    vi.spyOn(postgresBackend, 'readFrameHtml').mockResolvedValueOnce('old')
+    const rendering = store.renderableFrame(frame.id)
+    store.deleteFrame(frame.id)
+    const replacement = store.adoptFrame(other.id, { ...source, html: 'other' })!
+    unloadHtml(replacement)
+    expect(await rendering).toBeUndefined()
+    expect(htmlLoaded(replacement)).toBe(false)
+    replacement.html = 'other'
+    expect(await store.renderSource(source)).toBe(source)
+  })
+
+  it('discards an old page read if another canvas reused the frame id', async () => {
+    const rows = await import('../server/db/frameHtmlRows.ts')
+    const other = store.createCanvas('Other')
+    const source = { ...frame }
+    unloadHtml(frame)
+    const read = vi.spyOn(rows, 'loadFrameHtml').mockImplementationOnce(async () => {
+      store.deleteFrame(frame.id)
+      const next = store.adoptFrame(other.id, source)!
+      unloadHtml(next)
+      return new Map([[frame.id, 'old']])
+    })
+    await store.load(canvas.id)
+    expect(read).toHaveBeenCalledOnce()
+    expect(htmlLoaded(store.getFrame(frame.id)!)).toBe(false)
+  })
+
+  it('uses the canvas whose role was checked when resolving a frame again', async () => {
+    const access = await import('../server/access.ts')
+    const { requireFrame } = await import('../server/middleware/canvasAccess.ts')
+    const other = store.createCanvas('Other')
+    vi.spyOn(access, 'canvasRole').mockImplementationOnce(async () => {
+      store.deleteFrame(frame.id)
+      store.adoptFrame(other.id, frame)
+      return 'view'
+    })
+    const status = vi.fn(() => ({ json: vi.fn() }))
+    const req = { user: { id: 'ada' } } as Parameters<typeof requireFrame>[0]
+    const res = { closed: true, status } as unknown as Parameters<typeof requireFrame>[1]
+    expect(await requireFrame(req, res, frame.id, 'view')).toBeNull()
+    expect(status).toHaveBeenCalledWith(404)
+  })
+
+  it('releases the old frames when the canvas map is replaced or cleared', () => {
+    const next = { ...frame, name: 'Next' }
+    store.canvases.set(canvas.id, { ...canvas, frames: [next] })
+    expect(store.getFrame(frame.id)).toBe(next)
+    store.canvases.delete(canvas.id)
+    expect(store.getFrame(frame.id)).toBeUndefined()
+    store.init([canvas])
+    store.canvases.clear()
+    expect(store.getFrame(frame.id)).toBeUndefined()
   })
 })
 

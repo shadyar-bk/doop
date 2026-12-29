@@ -100,7 +100,7 @@ export async function requireFrame(
   if (!(await checkRole(req, res, c, need))) return null
   /* the frame as it is once its access was read */
   const frame = store.getFrame(frameId)
-  if (!frame) {
+  if (!frame || frame.canvasId !== c.id) {
     res.status(404).json({ error: 'frame not found' })
     return null
   }

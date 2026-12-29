@@ -182,14 +182,28 @@ it('waits for what an opening waits for, then reads the frames, and is open once
     ['New', '<p>New</p>'],
   ])
   expect(store.getFrame(other.id)).toBeUndefined()
+  for (const frame of store.getCanvas(id)!.frames) expect(store.getFrame(frame.id)).toBe(frame)
   /* opened once: a later load runs no hook and reads no index */
   await store.load(id)
   expect(calls).toEqual(['hook', 'index', 'frames'])
 })
 
-it('keeps an idle canvas while a write of it waits or its feeder works, and closes its socket once', async () => {
-  const { id, first, second } = await canvasOnActor()
+it('leaves a replacement canvas alone when the previous actor read finishes', async () => {
+  const { id, home } = await canvasOnActor()
+  actor.frames.mockImplementationOnce(async () => {
+    store.canvases.set(id, { ...store.getCanvas(id)!, frames: [] })
+    return held.get(id)!
+  })
   await store.load(id)
+  expect(store.getCanvas(id)!.frames).toEqual([])
+  expect(store.getFrame(home.id)).toBeUndefined()
+  expect(actorBackend.isOpen(id)).toBe(false)
+})
+
+it('keeps an idle canvas while a write of it waits or its feeder works, and closes its socket once', async () => {
+  const { id, first, second, home } = await canvasOnActor()
+  await store.load(id)
+  const original = store.getFrame(home.id)!
   await oneSocket(id)
 
   const waiting = vi.spyOn(persist, 'frameWritePending').mockReturnValue(true)
@@ -218,10 +232,13 @@ it('keeps an idle canvas while a write of it waits or its feeder works, and clos
   await persist.settleWrites(() => undefined)
   store.evictIdle(MINUTE, later(40))
   expect(store.canvases.has(id)).toBe(false)
+  expect(store.getFrame(home.id)).toBeUndefined()
   expect(closes(id)).toEqual([1])
   /* a write to it still goes to its actor, and opening it follows the actor again */
   expect(backendOf(id)).toBe(actorBackend)
   await store.load(id)
+  expect(store.getFrame(home.id) === original).toBe(false)
+  expect(store.getFrame(home.id)).toBe(store.getCanvas(id)!.frames.find((frame) => frame.id === home.id))
   await vi.waitFor(() => expect(closes(id)).toEqual([1, 0]))
 })
 
@@ -404,6 +421,8 @@ it('reads views of a canvas that is not open without opening it', async () => {
   expect(htmlLoaded(store.getFrame(home.id)!)).toBe(false)
   expect(actorBackend.isOpen(id)).toBe(false)
   expect(closes(id)).toEqual([])
+  store.canvases.delete(id)
+  expect(read(home.id)).toBeUndefined()
 })
 
 it('keeps the earlier revisions of an idle canvas’s components, which come with them alone', async () => {
