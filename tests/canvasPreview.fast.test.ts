@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { isCanvasElementHtml, previewFrameOf } from '../shared/canvasPreview'
+import { isCanvasElementHtml, pickPreviewFrame, previewFrameOf } from '../shared/canvasPreview'
 import type { Canvas, Frame } from '../shared/types'
 
 const STANDALONE = '<html><body data-doop-canvas-element="rect"><svg></svg></body></html>'
@@ -70,6 +70,48 @@ it('goes to a later page when the first has nothing to show', () => {
 it('shows a seeded demo frame only when the canvas has nothing else', () => {
   expect(preview(canvas([frame('welcome', { demo: true })]))).toBe('welcome')
   expect(preview(canvas([frame('welcome', { demo: true }), frame('mine', { x: 900 })]))).toBe('mine')
+})
+
+it('checks each shape once across pages before falling back to demos', () => {
+  const welcome = frame('welcome', { demo: true })
+  const c = canvas([welcome, frame('second', { pageId: 'p2' }), frame('first')])
+  const checked: string[] = []
+  const pick = pickPreviewFrame(c, (f) => {
+    checked.push(f.id)
+    return f.demo ? undefined : true
+  })
+  expect(pick).toEqual({ unknown: [welcome] })
+  expect(checked).toEqual(['first', 'second', 'welcome'])
+})
+
+it('waits for all unknowns on the first page, including missing or invalid page IDs', () => {
+  const missing = frame('missing', { pageId: undefined })
+  const invalid = frame('invalid', { pageId: 'gone' })
+  const c = canvas([
+    frame('later', { pageId: 'p2' }),
+    missing,
+    frame('known'),
+    frame('welcome', { demo: true }),
+    invalid,
+    frame('hidden', { hidden: true }),
+  ])
+  const checked: string[] = []
+  const pick = pickPreviewFrame(c, (f) => {
+    checked.push(f.id)
+    return f.id === 'known' ? false : undefined
+  })
+  expect(pick).toEqual({ unknown: [missing, invalid] })
+  expect(checked).toEqual(['missing', 'known', 'invalid'])
+})
+
+it('prefers a real frame on a later page over a demo on the first', () => {
+  const c = canvas([frame('welcome', { demo: true }), frame('mine', { pageId: 'p2' })])
+  expect(preview(c)).toBe('mine')
+})
+
+it('treats a canvas without pages as one page', () => {
+  const c = canvas([frame('right', { x: 500 }), frame('left', { pageId: 'p2' })], { pages: [] })
+  expect(preview(c)).toBe('left')
 })
 
 it('previews the picked thumbnail while that frame is there, hidden or not', () => {
