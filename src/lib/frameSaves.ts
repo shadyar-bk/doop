@@ -4,16 +4,17 @@ import { create } from 'zustand'
 export const useFrameSaves = create<{ pending: Record<string, number> }>(() => ({ pending: {} }))
 
 /** Resolves once none of the frame's saves is queued or in flight, and what they were answered is on screen. */
-export function whenFrameSaved(frameId: string): Promise<void> {
-  if (!useFrameSaves.getState().pending[frameId]) return Promise.resolve()
-  return new Promise((resolve) => {
-    const stop = useFrameSaves.subscribe(({ pending }) => {
-      if (pending[frameId]) return
-      stop()
-      /* whoever sent the last one has its answer next */
-      setTimeout(resolve)
+export async function whenFrameSaved(frameId: string): Promise<void> {
+  while (useFrameSaves.getState().pending[frameId]) {
+    await new Promise<void>((resolve) => {
+      const stop = useFrameSaves.subscribe(({ pending }) => {
+        if (pending[frameId]) return
+        stop()
+        /* Let the caller apply its reply, then check for saves started in the meantime. */
+        setTimeout(resolve)
+      })
     })
-  })
+  }
 }
 
 export function beginFrameSave(frameId: string): () => void {
