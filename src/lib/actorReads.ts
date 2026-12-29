@@ -192,7 +192,8 @@ export function rereadFrames(frameIds: readonly string[]) {
   const current = reader
   if (!current || current.stopped) return
   const state = useStore.getState()
-  for (const id of frameIds) if (readable(state, id)) current.queued.add(id)
+  const lookup = frameLookup(state.canvas?.frames ?? [], frameIds.length)
+  for (const id of frameIds) if (readable(state, lookup(id))) current.queued.add(id)
   pump(current)
 }
 
@@ -247,14 +248,8 @@ function frameLookup(frames: readonly Frame[], count: number) {
 }
 
 /** A frame this browser keeps current and may read: known, on a page that is not stale. */
-function readable(
-  state: Pick<State, 'canvas' | 'stalePages'>,
-  frameId: string,
-  lookup?: (id: string) => Frame | undefined,
-): boolean {
-  const canvas = state.canvas
-  const frame = lookup ? lookup(frameId) : canvas?.frames.find((candidate) => candidate.id === frameId)
-  return !!frame && !state.stalePages[framePageId(canvas!, frame)]
+function readable(state: Pick<State, 'canvas' | 'stalePages'>, frame: Frame | undefined): boolean {
+  return !!frame && !!state.canvas && !state.stalePages[framePageId(state.canvas, frame)]
 }
 
 function inFlight(current: Reader, id: string): boolean {
@@ -370,7 +365,7 @@ function caughtUp(current: Reader, index: FramesIndex) {
     if (state.pendingFrames[entry.id]) continue
     const at = current.htmlAt.get(entry.id)
     if (at !== undefined && entry.updatedAt <= at) continue
-    if (readable(state, entry.id, lookup) && !inFlight(current, entry.id)) current.queued.add(entry.id)
+    if (readable(state, lookup(entry.id)) && !inFlight(current, entry.id)) current.queued.add(entry.id)
   }
   pump(current)
 }
@@ -401,6 +396,7 @@ function committed(current: Reader, event: FramesEvent) {
         current.unchangedThrough.set(frame.id, frame.updatedAt)
     }
   }
+  const lookup = frameLookup(state.canvas?.frames ?? [], changed.length)
   for (const id of changed) {
     /* a read on its way is answered after this event on the same socket: it is newer */
     if (inFlight(current, id)) continue
@@ -413,7 +409,7 @@ function committed(current: Reader, event: FramesEvent) {
       continue
     }
     /* a frame mid-stream comes from the room, chunk by chunk; it is read when the stream ends */
-    if (!readable(state, id) || state.streams[id]) continue
+    if (!readable(state, lookup(id)) || state.streams[id]) continue
     current.queued.add(id)
   }
   pump(current)
