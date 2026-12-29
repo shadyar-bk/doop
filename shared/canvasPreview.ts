@@ -54,19 +54,32 @@ export function pickPreviewFrame(
 ): PreviewPick {
   const picked = canvas.thumbnailFrameId && canvas.frames.find((frame) => frame.id === canvas.thumbnailFrameId)
   if (picked) return { frameId: picked.id }
-  const pageIds = (canvas.pages ?? []).map((page) => page.id)
-  const pageOf = (frame: Frame) => {
-    const at = frame.pageId ? pageIds.indexOf(frame.pageId) : -1
-    return at === -1 ? 0 : at
+  const pageIndex = new Map<string, number>()
+  for (const { id } of canvas.pages ?? []) {
+    if (!pageIndex.has(id)) pageIndex.set(id, pageIndex.size)
   }
-  const visible = canvas.frames.filter((frame) => !frame.hidden)
-  for (const pool of [visible.filter((frame) => !frame.demo), visible]) {
-    const pages = [...new Set(pool.map(pageOf))].sort((a, b) => a - b)
-    for (const page of pages) {
-      const onPage = pool.filter((frame) => pageOf(frame) === page)
-      const unknown = onPage.filter((frame) => standalone(frame) === undefined)
+  const regular: Frame[][] = []
+  const demos: Frame[][] = []
+  for (const frame of canvas.frames) {
+    if (frame.hidden) continue
+    const page = frame.pageId ? (pageIndex.get(frame.pageId) ?? 0) : 0
+    const pages = frame.demo ? demos : regular
+    const onPage = (pages[page] ??= [])
+    onPage.push(frame)
+  }
+
+  // We reach the demos only if every visible non-demo is a standalone shape.
+  for (const pages of [regular, demos]) {
+    for (const onPage of pages) {
+      if (!onPage) continue
+      const unknown: Frame[] = []
+      const shown: Frame[] = []
+      for (const frame of onPage) {
+        const shape = standalone(frame)
+        if (shape === undefined) unknown.push(frame)
+        else if (!shape) shown.push(frame)
+      }
       if (unknown.length) return { unknown }
-      const shown = onPage.filter((frame) => !standalone(frame))
       if (shown.length) {
         const ordered = readingOrder(shown)
         return { frameId: (ordered.find(preferredPreview) ?? ordered[0])?.id }
