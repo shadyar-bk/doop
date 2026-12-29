@@ -371,6 +371,31 @@ it('keeps a duplicate retryable when its page cannot be restored on redo', async
   expect(api.createFrame).toHaveBeenCalledWith('c', expect.objectContaining({ pageId: 'copy' }))
 })
 
+it('keeps echoed copies and agent edits without scanning the source again for every copy', async () => {
+  async function sourceReads(count: number) {
+    const page = { id: 'copy', name: 'Exploration copy' }
+    const source = Array.from({ length: count }, (_, i) => ({ ...frame, id: 'source' + i }))
+    const frames = source.map((f, i) => ({ ...f, id: 'copy' + i, pageId: page.id }))
+    const reply = { page, pages: [...pages, page], frames }
+    useStore.getState().setCanvas({ ...canvas, frames: source })
+    api.duplicatePage.mockResolvedValueOnce(reply)
+    const copying = duplicatePage(useStore.getState().canvas!, 'second')
+
+    const echoed = structuredClone(frames)
+    Object.assign(echoed.at(-1)!, { html: '<h1>Edited</h1>', updatedAt: 1, updatedBy: 'Agent' })
+    useStore.getState().setCanvas({ ...canvas, pages: reply.pages, frames: [...source, ...echoed] })
+    const held = useStore.getState().canvas!.frames
+    const readId = vi.fn().mockReturnValue(held[0]!.id)
+    Object.defineProperty(held[0]!, 'id', { get: readId })
+    await copying
+    expect(useStore.getState().canvas!.frames).toBe(held)
+    expect(held.slice(count)).toEqual(echoed)
+    return readId.mock.calls.length
+  }
+
+  expect(await sourceReads(64)).toBe(await sourceReads(32))
+})
+
 it('does not replay the copy response over a newer broadcast of a copied frame', async () => {
   const copyPage = { id: 'copy', name: 'Exploration copy' }
   const copied = { ...frame, id: 'f2', pageId: 'copy', updatedAt: 10 }
