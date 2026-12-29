@@ -252,8 +252,15 @@ function listen() {
       if (ev.source) animating.add(ev.source)
     } else if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
       const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
-      for (const [frameId, win] of windows) {
-        if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
+      /* The Design panel watches one frame. Prototype can watch every
+         frame: keep window registration order when several are watched. */
+      if (listeners.size > 1) {
+        for (const [frameId, win] of windows) {
+          if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
+        }
+      } else if (listeners.size === 1 && ev.source) {
+        const [frameId, callbacks] = listeners.entries().next().value!
+        if (ev.source === windows.get(frameId)) callbacks.forEach((cb) => cb())
       }
     } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'doop:settle-result') {
       finishRequest(ev.source, message.type, message.reqId, message)
