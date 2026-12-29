@@ -60,7 +60,7 @@ export type Entry =
     }
   /* frames restacked together (the Layers panel renumbering a page): saved
      as one request, so undo and redo change the order whole or not at all */
-  | { type: 'stack'; canvasId: string; before: StackWrite[]; after: StackWrite[] }
+  | { type: 'stack'; canvasId: string; before: StackWrite[]; after: StackWrite[]; ties?: Map<string, number> }
   /* a ruler guide added (before null), moved, or removed (after null) */
   | { type: 'guide'; canvasId: string; before: CanvasGuide | null; after: CanvasGuide | null }
   /* a page's canvas color set (after), changed or cleared (after null) */
