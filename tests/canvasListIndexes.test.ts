@@ -3,9 +3,7 @@ import type express from 'express'
 import type { PGlite } from '@electric-sql/pglite'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
-import * as persist from '../server/db/persist.ts'
-import { mountCanvasRoutes } from '../server/routes/canvases.ts'
-import { accessWrite, canvasIdsOpenToEdit, readCanvasesReaching, workspaceCanvasIds } from '../server/accessReads.ts'
+import { canvasIdsOpenToEdit, readCanvasesReaching, workspaceCanvasIds } from '../server/accessReads.ts'
 
 /**
  * The canvas lists find their rows through the `canvases` indexes on owner, workspace and link
@@ -101,6 +99,42 @@ describe('the canvas lists', () => {
     ])
   })
 
+  it('drops revoked activity even when the invitation ends during the feed read and the link is still open', async () => {
+    const { accessWrite } = await import('../server/accessReads.ts')
+    const persist = await import('../server/db/persist.ts')
+    const { mountCanvasRoutes } = await import('../server/routes/canvases.ts')
+    await accessWrite(persist.saveMember('edit-link', 'ann', 'bo', 3, 'view'))
+    const get = vi.fn()
+    mountCanvasRoutes({
+      get,
+      post: vi.fn(),
+      put: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    } as unknown as express.Express)
+    const home = get.mock.calls.find(([path]) => path === '/api/home/activity')!.at(-1)
+    const read = vi.spyOn(persist, 'readRecentActivity').mockImplementationOnce(async (ids) => {
+      expect(ids).toContain('edit-link')
+      await accessWrite(persist.deleteMember('edit-link', 'ann'))
+      return ['edit-link', 'invited'].map((canvasId) => ({
+        canvasId,
+        id: canvasId,
+        actorName: 'Bo',
+        actorKind: 'user',
+        actorColor: '#fff',
+        message: 'Edit',
+        at: 1,
+      }))
+    })
+    try {
+      const json = vi.fn()
+      await home({ user: { id: 'ann' } }, { json })
+      expect(json).toHaveBeenCalledWith([expect.objectContaining({ canvasId: 'invited' })])
+    } finally {
+      read.mockRestore()
+    }
+  })
+
   it("find a person's canvases by the owner index, invited ones and all", async () => {
     const plan = await planOf(() => readCanvasesReaching(person('ann', ['studio'])))
     expect(plan).toMatch(/Index Cond: \(+owner_id = /)
@@ -119,31 +153,4 @@ describe('the canvas lists', () => {
     expect(await workspaceCanvasIds('studio')).toEqual(['in-studio'])
     expect(await planOf(() => workspaceCanvasIds('studio'))).toMatch(/Index Cond: \(+workspace_id = /)
   })
-})
-
-it('drops revoked activity even when the invitation ends during the feed read and the link is still open', async () => {
-  await accessWrite(persist.saveMember('edit-link', 'ann', 'bo', 3, 'view'))
-  const get = vi.fn()
-  mountCanvasRoutes({ get, post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } as unknown as express.Express)
-  const home = get.mock.calls.find(([path]) => path === '/api/home/activity')!.at(-1)
-  const read = vi.spyOn(persist, 'readRecentActivity').mockImplementationOnce(async (ids) => {
-    expect(ids).toContain('edit-link')
-    await accessWrite(persist.deleteMember('edit-link', 'ann'))
-    return ['edit-link', 'invited'].map((canvasId) => ({
-      canvasId,
-      id: canvasId,
-      actorName: 'Bo',
-      actorKind: 'user',
-      actorColor: '#fff',
-      message: 'Edit',
-      at: 1,
-    }))
-  })
-  try {
-    const json = vi.fn()
-    await home({ user: { id: 'ann' } }, { json })
-    expect(json).toHaveBeenCalledWith([expect.objectContaining({ canvasId: 'invited' })])
-  } finally {
-    read.mockRestore()
-  }
 })
