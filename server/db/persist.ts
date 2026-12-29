@@ -1519,17 +1519,25 @@ export async function readRecentActivity(
   limit: number,
 ): Promise<(ActivityItem & { canvasId: string })[]> {
   if (!canvasIds.length) return []
-  /* each canvas's newest few through (canvas_id, at), then the newest of those: never every row */
+  /* Only the first `limit` canvases by newest activity can contribute a line: each already
+     has a line at least as recent as any on the rest. Read just the timestamps through
+     (canvas_id, at) to find them. A small list can go straight to the lines. */
+  const visible = sql`c.id = any(${sql.param(canvasIds)}::text[])`
+  const candidates =
+    canvasIds.length <= limit
+      ? sql`select c.id from canvases c where ${visible}`
+      : sql`select c.id from canvases c
+          cross join lateral (
+            select at from activity where canvas_id = c.id order by at desc limit 1
+          ) latest
+          where ${visible}
+          order by latest.at desc limit ${limit}`
   const result = await db.execute(sql`
     select a.id, a.canvas_id, a.actor_name, a.actor_kind, a.actor_color, a.message, a.frame_id, a.at
-    from canvases c
+    from (${candidates}) c
     cross join lateral (
       select * from activity where activity.canvas_id = c.id order by activity.at desc limit ${limit}
     ) a
-    where c.id in (${sql.join(
-      canvasIds.map((id) => sql`${id}`),
-      sql`, `,
-    )})
     order by a.at desc
     limit ${limit}`)
   const rows = (result as unknown as { rows: Record<string, unknown>[] }).rows

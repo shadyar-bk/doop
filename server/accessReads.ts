@@ -306,7 +306,10 @@ export interface ListedCanvas {
 /** The canvases a person may have for good, by their rows, newest change first: those they own, are
  *  invited to, or that sit in one of their workspaces. A superset: the caller decides each one
  *  (server/access.ts `listedCanvasesFor`). Ownerless canvases are never listed. */
-export async function readCanvasesReaching(person: PersonAccess): Promise<ListedCanvas[]> {
+export async function readCanvasesReaching(
+  person: PersonAccess,
+  includeInvites: 'all' | 'self' = 'all',
+): Promise<ListedCanvas[]> {
   const workspaceIds = [...person.workspaces.keys()]
   /* the canvases they are invited to as a list of ids, not a subquery: Postgres cannot join a
      subquery in an OR to the owner and workspace indexes, and scans every canvas row instead */
@@ -340,19 +343,25 @@ export async function readCanvasesReaching(person: PersonAccess): Promise<Listed
       ),
     )
     .orderBy(desc(t.canvases.updatedAt))
-  /* their invites in a second query: one per row, inside the first, is the slower by half */
-  const members = rows.length
-    ? await db
-        .select({ canvasId: t.canvasMembers.canvasId, userId: t.canvasMembers.userId, role: t.canvasMembers.role })
-        .from(t.canvasMembers)
-        .where(
-          inArray(
-            t.canvasMembers.canvasId,
-            rows.map((r) => r.id),
-          ),
-        )
-        .orderBy(t.canvasMembers.addedAt)
-    : []
+  /* The dashboard lists everyone. For Home activity only this person's invite can affect
+     durable access. Recheck it after reading the canvases in case it was withdrawn. */
+  const memberCanvases = includeInvites === 'self' ? invited : rows
+  const members =
+    rows.length && memberCanvases.length
+      ? await db
+          .select({ canvasId: t.canvasMembers.canvasId, userId: t.canvasMembers.userId, role: t.canvasMembers.role })
+          .from(t.canvasMembers)
+          .where(
+            and(
+              includeInvites === 'self' ? eq(t.canvasMembers.userId, person.userId) : undefined,
+              inArray(
+                t.canvasMembers.canvasId,
+                memberCanvases.map((r) => r.id),
+              ),
+            ),
+          )
+          .orderBy(t.canvasMembers.addedAt)
+      : []
   const invites = new Map<string, [string, string | null][]>()
   for (const m of members) invites.set(m.canvasId, [...(invites.get(m.canvasId) ?? []), [m.userId, m.role]])
   return rows.map((r) => ({

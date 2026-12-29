@@ -64,7 +64,10 @@ beforeAll(async () => {
       canvas('edit-link', { ownerId: 'bo', linkAccess: 'edit' }),
       canvas('ownerless'),
     ])
-  await db.insert(t.canvasMembers).values({ canvasId: 'invited', userId: 'ann', addedBy: 'bo', addedAt: 1 })
+  await db.insert(t.canvasMembers).values([
+    { canvasId: 'invited', userId: 'ann', addedBy: 'bo', addedAt: 1, role: 'comment' },
+    { canvasId: 'invited', userId: 'cam', addedBy: 'bo', addedAt: 2 },
+  ])
   /* the planner picks by the table's statistics: a few thousand other people's private canvases
      make it look like production, where a person's canvases are a sliver of the table */
   await client().exec(`
@@ -80,6 +83,18 @@ describe('the canvas lists', () => {
     expect((await readCanvasesReaching(person('ann'))).map((canvas) => canvas.access.id)).toEqual([
       'ann-own',
       'invited',
+    ])
+  })
+
+  it('read only the viewer’s invite for activity and keep the full list for the dashboard', async () => {
+    const invitations = async (scope: 'all' | 'self') => {
+      const rows = await readCanvasesReaching(person('ann'), scope)
+      return [...rows.find((row) => row.access.id === 'invited')!.access.invites]
+    }
+    expect(await invitations('self')).toEqual([['ann', 'comment']])
+    expect(await invitations('all')).toEqual([
+      ['ann', 'comment'],
+      ['cam', 'edit'],
     ])
   })
 
