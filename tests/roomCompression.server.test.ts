@@ -1,5 +1,7 @@
 import { once } from 'node:events'
-import type { IncomingMessage } from 'node:http'
+import { get, type IncomingMessage } from 'node:http'
+import { buffer } from 'node:stream/consumers'
+import { gunzipSync } from 'node:zlib'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { Client, sharedServer, type Server } from './harness.ts'
@@ -22,6 +24,34 @@ beforeEach(async () => {
   canvasId = canvas.id
   const html = '<main>' + '<p>A paragraph on the canvas.</p>'.repeat(1000) + '</main>'
   frame = await (await owner.post(`/api/canvases/${canvasId}/frames`, { name: 'Article', html })).json()
+})
+
+it('compresses large frame views only when negotiated, without changing the JSON', async () => {
+  const path = server.base + '/api/canvases/' + canvasId + '/frame-views?mode=source&renderer=worker&frameId='
+  // Read the wire bytes directly. Fetch adds Accept-Encoding and decodes the response.
+  async function read(encoding?: string, id = frame.id, method = 'GET') {
+    const headers = { Cookie: owner.header(), ...(encoding && { 'Accept-Encoding': encoding }) }
+    const [response] = await once(get(path + id, { headers, method }), 'response')
+    const res = response as IncomingMessage
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('private, no-store')
+    expect(res.headers.vary).toContain('Accept-Encoding')
+    expect(res.headers['content-type']).toContain('application/json')
+    return { encoding: res.headers['content-encoding'], body: await buffer(res) }
+  }
+
+  const plain = await read()
+  expect(plain.encoding).toBeUndefined()
+  expect(JSON.parse(plain.body.toString()).views[0]).toMatchObject({ frameId: frame.id, html: frame.html })
+  for (const encoding of ['identity', 'gzip;q=0, *', 'identity;q=1, gzip;q=0.5', 'br']) {
+    expect(await read(encoding)).toEqual(plain)
+  }
+  const zipped = await read('br, gzip')
+  expect(zipped.encoding).toBe('gzip')
+  expect(zipped.body.length).toBeLessThan(plain.body.length)
+  expect(gunzipSync(zipped.body)).toEqual(plain.body)
+  expect((await read('gzip', 'missing')).encoding).toBeUndefined()
+  expect(await read('gzip', frame.id, 'HEAD')).toEqual({ encoding: undefined, body: Buffer.alloc(0) })
 })
 
 it.each([true, false])('sends legacy room HTML with perMessageDeflate=%s', async (perMessageDeflate) => {
