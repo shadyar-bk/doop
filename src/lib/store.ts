@@ -713,7 +713,9 @@ export const useStore = create<State>((set, get) => ({
     set((s) => {
       if (!s.canvas || (canvasId !== undefined && s.canvas.id !== canvasId)) return {}
       const firstId = canvasPages(s.canvas)[0]!.id
-      const canvas = { ...s.canvas, pages, frames: s.canvas.frames.map((f) => ({ ...f, pageId: f.pageId ?? firstId })) }
+      const canvas = { ...s.canvas, pages }
+      if (canvas.frames.some((f) => f.pageId == null))
+        canvas.frames = canvas.frames.map((f) => (f.pageId == null ? { ...f, pageId: firstId } : f))
       /* a deleted page takes its guides with it, as it does on the server */
       if (canvas.guides?.some((g) => !pages.some((p) => p.id === g.pageId)))
         canvas.guides = canvas.guides.filter((g) => pages.some((p) => p.id === g.pageId))
