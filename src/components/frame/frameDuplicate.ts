@@ -1,5 +1,5 @@
 import { editorSession } from '../../lib/editorSession'
-import { frontOf } from '../../../shared/frameStack'
+import { byStack, frontOf, stackOf } from '../../../shared/frameStack'
 import type { Frame } from '../../../shared/types'
 import { createFrameCopies } from '../../lib/copiedFrames'
 import { recordCreates, trackSave } from '../../lib/history'
@@ -27,39 +27,71 @@ type Rect = Pick<Frame, 'x' | 'y' | 'width' | 'height'>
 export function createDragCopies(frames: Frame[], group: { id: string; orig: Rect }[], sendDrag: SendDrag) {
   /* the local frames standing in for the copies at the origin while ⌥ is
        held: store-only, never saved and never broadcast */
-  const tempCopies: string[] = []
+  const visit = editorSession()
+  const tempCopies = new Set<string>()
   const dupTag = Math.random().toString(36).slice(2)
   const removeTempCopies = () => {
-    for (const id of tempCopies.splice(0)) {
+    if (!tempCopies.size) return
+    const { canvas, pendingFrames, selectedIds, selectedId, ctxMenu } = useStore.getState()
+    let pending = pendingFrames
+    for (const id of tempCopies) {
       ephemeralFrames.delete(id)
-      useStore.getState().removeFrame(id)
+      if (pendingFrames[id]) {
+        if (pending === pendingFrames) pending = { ...pendingFrames }
+        delete pending[id]
+      }
     }
-  }
-  const syncDupCopies = (visible: boolean) => {
-    if (!visible) {
-      removeTempCopies()
+    if (!canvas) {
+      tempCopies.clear()
       return
     }
-    const live = useStore.getState().canvas?.frames ?? []
+    /* Match removeFrame's selection and menu cleanup without publishing
+       intermediate stacks. Keep an unrelated selection by reference. */
+    const remaining = canvas.frames.filter((f) => !tempCopies.has(f.id))
+    const selection = selectedIds.filter((id) => !tempCopies.has(id))
+    const lostPrimary = selectedId && tempCopies.has(selectedId)
+    const lostMenu = ctxMenu && tempCopies.has(ctxMenu.frameId)
+    tempCopies.clear()
+    /* A rejoin may have replaced the whole canvas before cancellation. */
+    if (
+      remaining.length === canvas.frames.length &&
+      pending === pendingFrames &&
+      selection.length === selectedIds.length &&
+      !lostPrimary &&
+      !lostMenu
+    )
+      return
+    useStore.setState({
+      canvas: { ...canvas, frames: remaining },
+      pendingFrames: pending,
+      ...(selection.length !== selectedIds.length && { selectedIds: selection }),
+      ...(lostPrimary && { selectedId: selection.at(-1) ?? null, inspectorOpen: false }),
+      ...(lostMenu && { ctxMenu: null }),
+    })
+  }
+  const syncDupCopies = (visible: boolean) => {
+    if (!visible) return removeTempCopies()
+    if (tempCopies.size || visit.disposed) return
+    const { canvas } = useStore.getState()
+    if (!canvas) return
+    const live = group.length > 1 ? new Map(canvas.frames.map((f) => [f.id, f])) : null
+    const copies: Frame[] = []
     for (const g of group) {
+      const source = live ? live.get(g.id) : canvas.frames.find((f) => f.id === g.id)
+      const srcFrame = source ?? frames.find((f) => f.id === g.id)
+      if (!srcFrame || srcFrame.canvasId !== canvas.id) continue
       const id = `dup-${dupTag}-${g.id}`
-      if (tempCopies.includes(id)) continue
-      const srcFrame = live.find((f) => f.id === g.id) ?? frames.find((f) => f.id === g.id)
-      if (!srcFrame) continue
-      tempCopies.push(id)
+      if (tempCopies.has(id)) continue
+      tempCopies.add(id)
       ephemeralFrames.add(id)
       /* the stand-in paints behind what it copies: the dragged frame and
            its group are what the eye follows */
-      useStore.getState().upsertFrame({
-        ...srcFrame,
-        id,
-        x: g.orig.x,
-        y: g.orig.y,
-        width: g.orig.width,
-        height: g.orig.height,
-        z: (srcFrame.z ?? srcFrame.createdAt) - 0.5,
-      })
+      const { x, y, width, height } = g.orig
+      copies.push({ ...srcFrame, id, x, y, width, height, z: stackOf(srcFrame) - 0.5 })
     }
+    /* The sources already came from the store. Publish the whole stack once,
+       with every stand-in marked temporary before subscribers see it. */
+    if (copies.length) useStore.setState({ canvas: { ...canvas, frames: canvas.frames.concat(copies).sort(byStack) } })
   }
   /* ⌥ held at release: the drag was a duplicate. At once, each original
          goes back to its origin and its stand-in takes the place the drag
@@ -76,16 +108,16 @@ export function createDragCopies(frames: Frame[], group: { id: string; orig: Rec
       if (!cur || !srcFrame) return []
       const rect = { x: cur.x, y: cur.y, width: cur.width, height: cur.height }
       const temp = `dup-${dupTag}-${g.id}`
-      if (!tempCopies.includes(temp)) {
-        tempCopies.push(temp)
-        ephemeralFrames.add(temp)
-      }
+      tempCopies.delete(temp)
+      ephemeralFrames.add(temp)
       store.upsertFrame({ ...cur, id: temp, ...rect, z: front })
       store.patchFrameLocal(g.id, g.orig)
       sendDrag(g.id, { id: g.id, ...g.orig })
       return [{ g, rect, srcFrame, temp }]
     })
-    tempCopies.splice(0)
+    /* The save owns the dropped stand-ins now. A deleted original has no
+       save to retire its preview. */
+    removeTempCopies()
     /* a newer selection or page leaves the user where they went */
     const session = editorSession()
     const pageAtRelease = store.activePageId
