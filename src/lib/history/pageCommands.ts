@@ -1,4 +1,4 @@
-import { applyPageChanges, canvasPages, samePages } from '../../../shared/pages'
+import { applyPageChanges, canvasPages, mergePageReply, samePages } from '../../../shared/pages'
 import { pageBackground } from '../../../shared/pageBackground'
 import type { ClientCanvas, CanvasGuide, CanvasPageInfo } from '../../../shared/types'
 import { api } from '../api'
@@ -113,14 +113,17 @@ export async function applyPages(e: Command<'pages'>, direction: Direction) {
   if (departing.length) e.guides = rememberGuides(e.guides, departing, leaving)
   const current = useStore.getState()
   if (current.canvas?.id !== e.canvasId) throw new Error('ClientCanvas changed')
-  if (samePages(canvasPages(current.canvas), expected) || samePages(canvasPages(current.canvas), saved)) {
-    current.setPages(saved, canvas.id)
+  const live = canvasPages(current.canvas)
+  if (samePages(live, expected) || samePages(live, saved)) {
+    current.setPages(mergePageReply(expected, live, saved), canvas.id)
     const active = forward ? e.activeAfter : e.activeBefore
     if (active) current.setActivePage(active)
   }
   const restored = saved.filter((page) => !expected.some((p) => p.id === page.id))
   if (restored.length) {
-    await restoreBackgrounds(canvas.id, forward ? e.after : e.before, restored)
+    // A teammate may already have painted a page after its restoration was broadcast.
+    const unpainted = restored.filter((page) => !live.find((p) => p.id === page.id)?.background)
+    await restoreBackgrounds(canvas.id, forward ? e.after : e.before, unpainted)
     if (!session.disposed && e.guides?.length) await restoreGuides(canvas.id, e.guides, restored)
   }
   return e

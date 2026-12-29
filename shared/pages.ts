@@ -59,6 +59,27 @@ export function samePages(a: unknown, b: CanvasPageInfo[]): boolean {
   )
 }
 
+/** A page-list reply owns names and order. Keep changes to independently
+ *  saved fields made while it was pending, including clearing either field. */
+export function mergePageReply(expected: CanvasPageInfo[], current: CanvasPageInfo[], saved: CanvasPageInfo[]) {
+  if (current === expected) return saved
+  const before = new Map(expected.map((page) => [page.id, page]))
+  const live = new Map(current.map((page) => [page.id, page]))
+  return saved.map((page) => {
+    const now = live.get(page.id)
+    if (!now) return page
+    // A newly added page may already have arrived through the room.
+    const original = before.get(page.id) ?? page
+    const merged = { ...page }
+    for (const key of ['background', 'startFrameId'] as const) {
+      if (now[key] === original[key]) continue
+      if (now[key] === undefined) delete merged[key]
+      else merged[key] = now[key]
+    }
+    return merged
+  })
+}
+
 /** Apply one local page edit to the current list, preserving collaborators' additions. */
 export function applyPageChanges(
   current: CanvasPageInfo[],

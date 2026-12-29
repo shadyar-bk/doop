@@ -1,6 +1,6 @@
 import { beginMutation } from './editorMutation'
 import type { ClientCanvas, CanvasPageInfo } from '../../shared/types'
-import { canvasPages, framePageId, samePages } from '../../shared/pages'
+import { canvasPages, framePageId, mergePageReply, samePages } from '../../shared/pages'
 import { stackOf } from '../../shared/frameStack'
 import { api, ApiError } from './api'
 import { pageBroadcastListeners, useStore } from './store'
@@ -24,8 +24,9 @@ export function savePages(canvas: ClientCanvas, next: CanvasPageInfo[], selectId
       const activeAfter = selectId ?? (saved.some((p) => p.id === activeBefore) ? activeBefore : saved[0]!.id)
       recordPages(canvas.id, expected, saved, activeBefore, activeAfter, leaving)
       // A newer broadcast can arrive before this HTTP response.
-      if (!samePages(canvasPages(state.canvas), expected) && !samePages(canvasPages(state.canvas), saved)) return
-      state.setPages(saved, canvas.id)
+      const live = canvasPages(state.canvas)
+      if (!samePages(live, expected) && !samePages(live, saved)) return
+      state.setPages(mergePageReply(expected, live, saved), canvas.id)
       if (selectId) state.setActivePage(selectId)
     } catch (error) {
       if (!mutation.current()) return
@@ -34,8 +35,11 @@ export function savePages(canvas: ClientCanvas, next: CanvasPageInfo[], selectId
         const beforeRefresh = canvasPages(useStore.getState().canvas!)
         const current = await api.getCanvas(canvas.id)
         const state = useStore.getState()
-        if (mutation.current() && state.canvas && samePages(canvasPages(state.canvas), beforeRefresh)) {
-          state.setPages(canvasPages(current), canvas.id)
+        if (mutation.current() && state.canvas) {
+          const live = canvasPages(state.canvas)
+          // A local color or flow edit may also predate the conflict response.
+          if (samePages(live, beforeRefresh))
+            state.setPages(mergePageReply(expected, live, canvasPages(current)), canvas.id)
         }
       }
       throw error
@@ -60,7 +64,8 @@ export function duplicatePage(canvas: ClientCanvas, pageId: string) {
     recordPageCopy(canvas.id, expected, after, activeBefore, copy.page.id, copy.frames)
     /* the broadcast usually lands first; a page list or frame that already
        moved on past this response is left alone */
-    if (samePages(canvasPages(state.canvas), expected)) state.setPages(copy.pages, canvas.id)
+    const live = canvasPages(state.canvas)
+    if (samePages(live, expected)) state.setPages(mergePageReply(expected, live, copy.pages), canvas.id)
     for (const frame of copy.frames) {
       const local = state.canvas.frames.find((f) => f.id === frame.id)
       if (local && local.updatedAt >= frame.updatedAt) continue
