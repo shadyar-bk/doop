@@ -140,16 +140,33 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
   const idsKey = frames.map((f) => f.id).join(' ')
   useEffect(() => {
     let live = true
-    const read = (id: string) =>
-      scanHotspots(id)
-        .then((items) => live && setScans((all) => ({ ...all, [id]: items })))
-        .catch(console.error)
     const offs = idsKey
       .split(' ')
       .filter(Boolean)
       .map((id) => {
-        void read(id)
-        return onFrameChange(id, () => void read(id))
+        /* Each image load can move the links. Changes during a scan need
+           just one more pass over this frame's latest layout. */
+        let scanning = false
+        let dirty = false
+        const read = async () => {
+          if (scanning) {
+            dirty = true
+            return
+          }
+          scanning = true
+          do {
+            dirty = false
+            try {
+              const items = await scanHotspots(id)
+              if (live && !dirty) setScans((all) => ({ ...all, [id]: items }))
+            } catch (error) {
+              console.error(error)
+            }
+          } while (live && dirty)
+          scanning = false
+        }
+        void read()
+        return onFrameChange(id, () => void read())
       })
     return () => {
       live = false
