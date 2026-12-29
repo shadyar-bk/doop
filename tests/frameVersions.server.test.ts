@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 
@@ -68,21 +69,25 @@ describe('frame version history', () => {
     expect(full.html).toBe(DOC_A)
   })
 
-  it('lists Unicode characters the same way for new and legacy versions', async () => {
+  it('lists and restores mixed-version Unicode history after a migration retry', async () => {
     const html = DOC_A.replace('Alpha', '🌍漢字 e\u0301👋🏽')
     const frame = await newFrame('Unicode', html)
     await client.patch(`/api/frames/${frame.id}`, { html: DOC_B })
     const [version] = await versionsOf(client, frame.id)
     const length = [...html].length
     expect(version!.htmlBytes).toBe(length)
-    expect(await server.sql(`select html_length from frame_versions where id = '${version!.id}'`)).toEqual([
-      { html_length: length },
-    ])
 
-    await server.sql(`update frame_versions set html_length = null where id = '${version!.id}'`)
-    const restored = await client.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)
-    expect(await restored.json()).toMatchObject({ frame: { html } })
-    expect((await versionsOf(client, frame.id)).map((v) => v.htmlBytes)).toEqual([DOC_B.length, length])
+    /* A server still running the previous release writes only the original columns. */
+    await server.sql(`insert into frame_versions (id, frame_id, canvas_id, html, width, height, saved_at, saved_by)
+      select 'legacy', frame_id, canvas_id, replace(html, '🌍', '🌍🌍'), width, height, saved_at - 1, saved_by
+      from frame_versions where id = '${version!.id}'`)
+    await server.sql(readFileSync('server/db/migrations/0092_frame_version_html_length.sql', 'utf8'))
+    expect(
+      await server.sql(`select html_length from frame_versions where frame_id = '${frame.id}' order by saved_at desc`),
+    ).toEqual([{ html_length: length }, { html_length: null }])
+    expect((await versionsOf(client, frame.id)).map((v) => v.htmlBytes)).toEqual([length, length + 1])
+    const restored = await client.post(`/api/frames/${frame.id}/versions/legacy/restore`)
+    expect(await restored.json()).toMatchObject({ frame: { html: html.replace('🌍', '🌍🌍') } })
   })
 
   it('folds a burst of tweaks into one version and opens a new one on the next redesign', async () => {
