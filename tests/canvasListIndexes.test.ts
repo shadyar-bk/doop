@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import type express from 'express'
 import type { PGlite } from '@electric-sql/pglite'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
@@ -69,7 +70,10 @@ beforeAll(async () => {
       canvas('edit-link', { ownerId: 'bo', linkAccess: 'edit' }),
       canvas('ownerless'),
     ])
-  await db.insert(t.canvasMembers).values({ canvasId: 'invited', userId: 'ann', addedBy: 'bo', addedAt: 1 })
+  await db.insert(t.canvasMembers).values([
+    { canvasId: 'invited', userId: 'ann', addedBy: 'bo', addedAt: 1, role: 'comment' },
+    { canvasId: 'invited', userId: 'cam', addedBy: 'bo', addedAt: 2 },
+  ])
   /* the planner picks by the table's statistics: a few thousand other people's private canvases
      make it look like production, where a person's canvases are a sliver of the table */
   await client().exec(`
@@ -86,6 +90,54 @@ describe('the canvas lists', () => {
       'ann-own',
       'invited',
     ])
+  })
+
+  it('read only the viewer’s invite for activity and keep the full list for the dashboard', async () => {
+    const invitations = async (scope: 'all' | 'self') => {
+      const rows = await readCanvasesReaching(person('ann'), scope)
+      return [...rows.find((row) => row.access.id === 'invited')!.access.invites]
+    }
+    expect(await invitations('self')).toEqual([['ann', 'comment']])
+    expect(await invitations('all')).toEqual([
+      ['ann', 'comment'],
+      ['cam', 'edit'],
+    ])
+  })
+
+  it('drops revoked activity even when the invitation ends during the feed read and the link is still open', async () => {
+    const { accessWrite } = await import('../server/accessReads.ts')
+    const persist = await import('../server/db/persist.ts')
+    const { mountCanvasRoutes } = await import('../server/routes/canvases.ts')
+    await accessWrite(persist.saveMember('edit-link', 'ann', 'bo', 3, 'view'))
+    const get = vi.fn()
+    mountCanvasRoutes({
+      get,
+      post: vi.fn(),
+      put: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    } as unknown as express.Express)
+    const home = get.mock.calls.find(([path]) => path === '/api/home/activity')!.at(-1)
+    const read = vi.spyOn(persist, 'readRecentActivity').mockImplementationOnce(async (ids) => {
+      expect(ids).toContain('edit-link')
+      await accessWrite(persist.deleteMember('edit-link', 'ann'))
+      return ['edit-link', 'invited'].map((canvasId) => ({
+        canvasId,
+        id: canvasId,
+        actorName: 'Bo',
+        actorKind: 'user',
+        actorColor: '#fff',
+        message: 'Edit',
+        at: 1,
+      }))
+    })
+    try {
+      const json = vi.fn()
+      await home({ user: { id: 'ann' } }, { json })
+      expect(json).toHaveBeenCalledWith([expect.objectContaining({ canvasId: 'invited' })])
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it("find a person's canvases by the owner index, invited ones and all", async () => {

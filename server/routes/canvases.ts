@@ -24,6 +24,7 @@ import {
   canManageCanvas,
   canvasAccessFor,
   canvasesAllowing,
+  canvasesHeld,
   actorTicketAccess,
   canvasNamesFor,
   listedCanvasesFor,
@@ -46,6 +47,7 @@ import type { CanvasSkills } from '../../shared/skills.ts'
 import { activeAgentTasks } from '../../shared/agentActivity.ts'
 import { ACTIVITY_SHOWN, colorFor, type Frame } from '../../shared/types.ts'
 import { recordActorVisitor } from '../accessReads.ts'
+import { generation } from '../accessGeneration.ts'
 import { readActorStreams, actorFrameGrant, isActorCanvas, noteActorTicket } from '../actorFrames.ts'
 import { actorCanvasReady } from '../actorLoad.ts'
 import * as userEvents from '../userEvents.ts'
@@ -440,8 +442,19 @@ export function mountCanvasRoutes(app: express.Express): void {
 
   /* recent activity across all of the user's canvases, for the home dashboard */
   app.get('/api/home/activity', async (req, res) => {
+    const before = generation
     const names = await canvasNamesFor(req.user!.id)
-    const items = await persist.readRecentActivity([...names.keys()], 14)
+    let items = await persist.readRecentActivity([...names.keys()], 14)
+    /* A permission change may have landed between reading access and fetching activity.
+       Recheck only the canvases about to be shown, without counting link access. */
+    if (before !== generation && items.length) {
+      const held = await canvasesHeld(
+        req.user!.id,
+        items.map((item) => item.canvasId),
+        'view',
+      )
+      items = items.filter((item) => held.has(item.canvasId))
+    }
     res.json(items.map((item) => ({ ...item, canvasName: names.get(item.canvasId) ?? '' })))
   })
 

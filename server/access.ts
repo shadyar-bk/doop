@@ -293,7 +293,7 @@ async function decideEach(
  *  Postgres (accessReads.ts `readCanvasesReaching`), each row decided like a single canvas.
  *  `people` is its owner, then the people invited to it. */
 export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasMeta; people: string[] }[]> {
-  const rows = await heldRows(userId)
+  const rows = await heldRows(userId, 'all')
   /* its name, last change and frames come from the server's copy: a content save reaches the row
      a moment after it, and Home shows a rename or an edit at once. Taken before the query below,
      which a canvas may leave memory during */
@@ -343,15 +343,15 @@ export async function listedCanvasesFor(userId: string): Promise<{ meta: CanvasM
 }
 
 /** The rows of every canvas a user has for good, each decided like a single canvas. */
-async function heldRows(userId: string) {
+async function heldRows(userId: string, invites: 'all' | 'self') {
   const person = await personAccess(userId)
-  return (await readCanvasesReaching(person)).filter(({ access }) => durableFrom(person, access) !== null)
+  return (await readCanvasesReaching(person, invites)).filter(({ access }) => durableFrom(person, access) !== null)
 }
 
 /** The name of every canvas a user has for good, as its row holds it: what Home's activity feed
  *  labels its lines with. Reads no frames. */
 export async function canvasNamesFor(userId: string): Promise<Map<string, string>> {
-  return new Map((await heldRows(userId)).map(({ access, name }) => [access.id, name]))
+  return new Map((await heldRows(userId, 'self')).map(({ access, name }) => [access.id, name]))
 }
 
 /** Every canvas a user has for good, for their dashboard, search and agents (`listedCanvasesFor`). */
