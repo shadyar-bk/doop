@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 
@@ -66,6 +67,27 @@ describe('frame version history', () => {
     expect(versions[0]).not.toHaveProperty('html')
     const full = await (await client.get(`/api/frames/${frame.id}/versions/${versions[0]!.id}`)).json()
     expect(full.html).toBe(DOC_A)
+  })
+
+  it('lists and restores mixed-version Unicode history after a migration retry', async () => {
+    const html = DOC_A.replace('Alpha', '🌍漢字 e\u0301👋🏽')
+    const frame = await newFrame('Unicode', html)
+    await client.patch(`/api/frames/${frame.id}`, { html: DOC_B })
+    const [version] = await versionsOf(client, frame.id)
+    const length = [...html].length
+    expect(version!.htmlBytes).toBe(length)
+
+    /* A server still running the previous release writes only the original columns. */
+    await server.sql(`insert into frame_versions (id, frame_id, canvas_id, html, width, height, saved_at, saved_by)
+      select 'legacy', frame_id, canvas_id, replace(html, '🌍', '🌍🌍'), width, height, saved_at - 1, saved_by
+      from frame_versions where id = '${version!.id}'`)
+    await server.sql(readFileSync('server/db/migrations/0092_frame_version_html_length.sql', 'utf8'))
+    expect(
+      await server.sql(`select html_length from frame_versions where frame_id = '${frame.id}' order by saved_at desc`),
+    ).toEqual([{ html_length: length }, { html_length: null }])
+    expect((await versionsOf(client, frame.id)).map((v) => v.htmlBytes)).toEqual([length, length + 1])
+    const restored = await client.post(`/api/frames/${frame.id}/versions/legacy/restore`)
+    expect(await restored.json()).toMatchObject({ frame: { html: html.replace('🌍', '🌍🌍') } })
   })
 
   it('folds a burst of tweaks into one version and opens a new one on the next redesign', async () => {
@@ -139,6 +161,9 @@ describe('frame version history', () => {
     const [version] = await versionsOf(client, frame.id)
     const other = await newFrame('other', DOC_C)
 
+    const anonymous = new Client(server)
+    expect((await anonymous.get(`/api/frames/${frame.id}/versions`)).status).toBe(401)
+    expect((await anonymous.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)).status).toBe(401)
     const stranger = await new Client(server).signUp('stranger@test.dev', 'Sam')
     expect((await stranger.get(`/api/frames/${frame.id}/versions`)).status).toBe(403)
     expect((await stranger.post(`/api/frames/${frame.id}/versions/${version!.id}/restore`)).status).toBe(403)
