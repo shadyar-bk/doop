@@ -21,16 +21,17 @@
       /* the canvas page dispatches the registry's chords (⇧C among them) */
       installActionKeys()
       window.drawingHarness = {
+        store: useStore,
         seed: (canvas) => useStore.getState().setCanvas(canvas),
         comments: (comments) => useStore.getState().setComments(comments),
         viewport: (viewport) => useStore.getState().setViewport(viewport),
         camera: () => useCamera.getState().viewport,
         /* a collaborator's cursor at a world point */
-        peer: (cursor) =>
-          useStore.setState({
-            presences: { peer: { clientId: 'peer', name: 'Peer', color: '#e0457b', kind: 'human' } },
-            cursors: { peer: cursor },
-          }),
+        peer: (cursor) => {
+          const s = useStore.getState()
+          s.upsertPresence({ clientId: 'peer', name: 'Peer', color: '#e0457b', kind: 'user' })
+          s.setCursor('peer', cursor.x, cursor.y)
+        },
         page: (id) => useStore.getState().setActivePage(id),
         selectFrames: (ids) => useStore.getState().selectMany(ids),
         state: () => ({

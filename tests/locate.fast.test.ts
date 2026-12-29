@@ -17,13 +17,19 @@ const person: Presence = { clientId: 'u1', name: 'Ada', color: '#000', kind: 'us
 const agent: Presence = { clientId: 'a1', name: 'Claude', color: '#000', kind: 'agent' }
 
 function seed(patch: Partial<ReturnType<typeof useStore.getState>>) {
-  useStore.setState({ canvas, cursors: {}, streams: {}, tasks: [], ...patch })
+  useStore.setState({ canvas, streams: {}, tasks: [], ...patch })
   return useStore.getState()
 }
 
 describe('locatePresence', () => {
   it('puts a person at their live cursor, then at the frame they picked', () => {
-    expect(locatePresence(person, seed({ cursors: { u1: { x: 3, y: 4 } } }))).toEqual({ point: { x: 3, y: 4 } })
+    const s = seed({})
+    const joined = { ...person, cursor: { x: 1, y: 2 } }
+    s.setPresences([joined])
+    expect(locatePresence(joined, s)).toEqual({ point: joined.cursor })
+    s.setCursor(person.clientId, 3, 4)
+    expect(locatePresence(joined, s)).toEqual({ point: { x: 3, y: 4 } })
+    s.setPresences([])
     expect(locatePresence({ ...person, activeFrameId: 'f1' }, seed({}))).toEqual({ frameId: 'f1' })
     expect(locatePresence(person, seed({}))).toBeUndefined()
   })

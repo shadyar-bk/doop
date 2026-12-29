@@ -1,6 +1,6 @@
 import type { Presence } from '../../shared/types'
 import { agentKeyOf, isAgentsTask } from '../../shared/agentIdentity'
-import type { useStore } from './store'
+import { usePeerCursors, type useStore } from './store'
 
 type State = ReturnType<typeof useStore.getState>
 
@@ -16,7 +16,7 @@ export function locatePresence(
   const exists = (id: string | null | undefined) => (id && frames.some((f) => f.id === id) ? id : undefined)
 
   if (p.kind === 'user') {
-    const cursor = s.cursors[p.clientId] ?? p.cursor
+    const cursor = usePeerCursors.getState()[p.clientId] ?? p.cursor
     if (cursor) return { point: cursor }
     const picked = exists(p.activeFrameId)
     return picked ? { frameId: picked } : undefined

@@ -360,6 +360,38 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     )
   })
 
+  it('follows a moving peer cursor even while hidden, until the peer shares a camera', async () => {
+    const arrow = '.world path[d^="M1 1 L16"]'
+    await page.evaluate(() => {
+      const s = window.drawingHarness.store.getState()
+      s.setViewport({ x: 0, y: 0, zoom: 1 })
+      window.drawingHarness.peer({ x: 100, y: 80 })
+      s.setFollowing('peer')
+    })
+    const centred = (x: number) =>
+      page.waitForFunction(
+        (x) => window.drawingHarness.camera().x === document.querySelector('.stage')!.clientWidth / 2 - x,
+        {},
+        x,
+      )
+    await centred(100)
+    await page.waitForSelector(arrow)
+    await page.evaluate(() => window.drawingHarness.store.getState().toggleViewOption('cursors'))
+    await page.waitForSelector(arrow, { hidden: true })
+    await page.evaluate(() => window.drawingHarness.store.getState().setCursor('peer', 320, 90))
+    await centred(320)
+    await page.evaluate(() => window.drawingHarness.store.getState().toggleViewOption('cursors'))
+    const cursor = (await page.waitForSelector(arrow))!
+    expect(await cursor.evaluate((el) => el.closest('div')!.style.translate)).toBe('320px 90px')
+    await page.evaluate(() => {
+      const s = window.drawingHarness.store.getState()
+      const stage = document.querySelector('.stage')!
+      s.setPeerViewport('peer', { x: 70, y: 30, zoom: 1, width: stage.clientWidth, height: stage.clientHeight })
+      s.setCursor('peer', 10, 20)
+    })
+    await page.waitForFunction(() => window.drawingHarness.camera().x === 70)
+  })
+
   it('keeps a peer cursor and its name the same size throughout a zoom', async () => {
     await page.evaluate(() => {
       window.drawingHarness.viewport({ x: 0, y: 0, zoom: 1 })

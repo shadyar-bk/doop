@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { roleOf, toolAllowed, useStore } from '../lib/store'
+import { roleOf, toolAllowed, usePeerCursors, useStore } from '../lib/store'
 import { useCamera, type Viewport } from '../lib/camera'
 import { CanvasViews } from '../lib/canvasViews'
 import { editorViews } from '../lib/editorSession'
@@ -512,13 +512,16 @@ export function Stage({
         return
       }
       const leaderViewport = s.peerViewports[s.following]
-      const cursor = s.cursors[s.following]
+      const cursor = usePeerCursors.getState()[s.following]
       const stage = { width: el.clientWidth, height: el.clientHeight }
       if (leaderViewport?.pageId && leaderViewport.pageId !== s.activePageId)
         s.setActivePage(leaderViewport.pageId, { keepFollow: true })
       if (leaderViewport) target = cameraToFollow(leaderViewport, stage)
       else if (cursor) target = cameraOnCursor(cursor, stage, useCamera.getState().viewport.zoom)
-      else return
+      else {
+        target = null
+        return
+      }
       if (!raf) raf = requestAnimationFrame(step)
     }
     const unsub = useStore.subscribe((s, prev) => {
@@ -533,10 +536,12 @@ export function Stage({
           retarget()
         return
       }
-      const moved =
-        s.peerViewports[s.following] !== prev.peerViewports[s.following] ||
-        s.cursors[s.following] !== prev.cursors[s.following]
-      if (started || moved) retarget()
+      if (started || s.peerViewports[s.following] !== prev.peerViewports[s.following]) retarget()
+    })
+    const unsubCursors = usePeerCursors.subscribe((now, prev) => {
+      const s = useStore.getState()
+      const id = s.following
+      if (id && !s.peerViewports[id] && !followedAgent(s) && now[id] !== prev[id]) retarget()
     })
     /* the stage growing or shrinking changes what we can see: followers of
        ours need the new size, and if we are following, the leader's view
@@ -552,6 +557,7 @@ export function Stage({
     if (el) ro.observe(el)
     return () => {
       unsub()
+      unsubCursors()
       ro.disconnect()
       if (raf) cancelAnimationFrame(raf)
     }

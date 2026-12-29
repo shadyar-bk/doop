@@ -1,12 +1,12 @@
 import { memo } from 'react'
-import { useStore } from '../lib/store'
+import { usePeerCursors, useStore } from '../lib/store'
 import { getIdentity } from '../lib/identity'
 import { AgentIcon } from './AgentIcon'
 
 /* Smooth only the peer's movement. The arrow and name must counter-scale
    immediately with --zoom, without a React render. */
 export const Cursors = memo(function Cursors() {
-  const cursors = useStore((s) => s.cursors)
+  const cursors = usePeerCursors()
   const presences = useStore((s) => s.presences)
   const peerViewports = useStore((s) => s.peerViewports)
   const activePageId = useStore((s) => s.activePageId)

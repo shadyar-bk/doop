@@ -243,6 +243,7 @@ describe('TokensSection', () => {
         </TooltipProvider>,
       ),
     )
+    act(() => useStore.getState().upsertPresence({ clientId: 'peer', name: 'Ada', color: '#123', kind: 'user' }))
     const mounted = commits
     act(() => useStore.getState().setCursor('peer', 10, 20))
     act(() => useStore.getState().setCursor('peer', 11, 21))
