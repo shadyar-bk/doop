@@ -2,13 +2,14 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Canvas, ElementComment } from '../shared/types'
+import type { Canvas, ElementComment, Frame } from '../shared/types'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/lib/auth', () => ({ authClient: { useSession: () => ({ data: { user: { id: 'me' } } }) } }))
 vi.mock('../src/components/TeamAllowance', () => ({ isResidentLimit: () => false }))
 
 const { CommentsPanel } = await import('../src/components/CommentsPanel')
+const { useOpenThreadCount } = await import('../src/lib/comments')
 const { useStore } = await import('../src/lib/store')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,6 +26,73 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+})
+
+it('skips the frame scan on cursor changes and only redraws the badge when the count changes', () => {
+  const readPage = vi.fn(() => 'p')
+  const frame = {
+    id: 'f',
+    get pageId() {
+      return readPage()
+    },
+  }
+  const canvas = { id: 'c', frames: [frame] } as Canvas
+  const comment = { id: 'k', canvasId: 'c', frameId: 'f', from: 'Ada', text: 'Hi', at: 1, snippet: '' }
+  const renders = vi.fn()
+  function Badge() {
+    renders()
+    return useOpenThreadCount()
+  }
+  useStore.setState({ canvas, activePageId: 'p', comments: [comment] })
+  act(() => root.render(<Badge />))
+  expect(container.textContent).toBe('1')
+  expect(readPage).toHaveBeenCalled()
+  readPage.mockClear()
+  renders.mockClear()
+  act(() => useStore.getState().setCursor('peer', 1, 2))
+  act(() => useStore.getState().renameCanvasLocal('Renamed'))
+  expect(readPage).not.toHaveBeenCalled()
+  act(() => useStore.getState().upsertComment({ ...comment, text: 'Edited' }))
+  expect(renders).not.toHaveBeenCalled()
+  act(() => useStore.getState().upsertComment({ ...comment, resolvedAt: 2 }))
+  expect(container.textContent).toBe('0')
+  readPage.mockClear()
+  act(() => useStore.getState().setComments([]))
+  expect(readPage).not.toHaveBeenCalled()
+})
+
+it('updates the badge as comments and frames arrive separately and the page changes', async () => {
+  const pages = [
+    { id: 'p', name: 'First' },
+    { id: 'q', name: 'Second' },
+  ]
+  const canvas: Canvas = { id: 'c', name: 'Board', pages, frames: [], createdAt: 1, updatedAt: 1 }
+  const frame = { id: 'f', canvasId: 'c', pageId: 'q', name: 'Hero' } as Frame
+  const comment = { id: 'k', canvasId: 'c', from: 'Ada', text: 'Hi', at: 1, snippet: '' }
+  useStore.setState({ canvas, activePageId: null, comments: [] })
+  function Badge() {
+    return useOpenThreadCount()
+  }
+  act(() => root.render(<Badge />))
+  expect(container.textContent).toBe('0')
+  await act(async () => {
+    await Promise.resolve()
+    useStore.getState().setComments([
+      { ...comment, pageId: 'p', x: 10, y: 20 },
+      { ...comment, id: 'other', frameId: 'f' },
+    ])
+  })
+  expect(container.textContent).toBe('1')
+  act(() => useStore.setState({ canvas: { ...canvas, pages: [...pages].reverse() } }))
+  expect(container.textContent).toBe('0')
+  act(() => useStore.getState().setActivePage('q'))
+  expect(container.textContent).toBe('0')
+  act(() => useStore.getState().setPageFrames('q', [frame]))
+  expect(container.textContent).toBe('1')
+  act(() => useStore.getState().removeFrame('f'))
+  expect(container.textContent).toBe('0')
+  act(() => useStore.getState().setActivePage('p'))
+  expect(container.textContent).toBe('1')
 })
 
 it.each(['frame', 'canvas'])('reads resolved %s replies in chronological order', (anchor) => {
