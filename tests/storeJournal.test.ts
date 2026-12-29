@@ -3,8 +3,10 @@ import type { Canvas, Frame } from '../shared/types.ts'
 
 /* every write the store asks the database for, in order */
 const writes = vi.hoisted(() => [] as string[])
+const insertCanvas = vi.hoisted(() => vi.fn<(canvas: Canvas) => Promise<void>>())
 
 vi.mock('../server/db/persist.ts', () => ({
+  insertCanvas,
   saveCanvas: (c: Canvas) => void writes.push(`canvas:${c.id}`),
   deleteCanvas: (id: string) => void writes.push(`delete-canvas:${id}`),
   refreshAssetRefs: () => {},
@@ -21,7 +23,7 @@ vi.mock('../server/db/persist.ts', () => ({
 }))
 
 import { blankComponent } from '../server/components.ts'
-import { savepoint, transaction, WriteBoundaryError } from '../server/journal.ts'
+import { openTransaction, savepoint, transaction, WriteBoundaryError } from '../server/journal.ts'
 import { store } from '../server/store.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
@@ -187,6 +189,16 @@ describe('a transaction that is refused', () => {
 })
 
 describe('an undo and a write someone else made meanwhile', () => {
+  it('keeps a replacement with the same id when the original creation rolls back', () => {
+    const request = openTransaction()
+    const made = request.run(() => store.createFrame(canvas.id, { name: 'Mine' }, 'Ada')!)
+    store.deleteFrame(made.id)
+    const replacement = store.adoptFrame(canvas.id, { ...made, name: 'Theirs' })!
+    request.rollback()
+    expect(store.getFrame(made.id)).toBe(replacement)
+    expect(canvas.frames).toContain(replacement)
+  })
+
   it('leaves a frame that was written again since, and stores it once more when it does go back', async () => {
     /* refused after an await during which another request wrote the same frame */
     await expect(
@@ -237,6 +249,36 @@ describe('an undo and a write someone else made meanwhile', () => {
     await expect(mine).rejects.toThrow('refused')
     expect(store.getComponents(canvas.id)).toEqual([theirs])
   })
+})
+
+it('releases frames made while a new canvas was waiting for a failed insert', async () => {
+  insertCanvas.mockRejectedValueOnce(new Error('refused'))
+  const saving = store.createStoredCanvas('New')
+  const [pending] = insertCanvas.mock.calls[0]!
+  const made = store.createFrame(pending.id, { name: 'Pending' }, 'Ada')!
+  await expect(saving).rejects.toMatchObject({ code: 'access_not_saved' })
+  expect(store.getFrame(made.id)).toBeUndefined()
+  expect(store.createFrame(canvas.id, { id: made.id, name: 'Reused' }, 'Ada')).toBeDefined()
+})
+
+it('replaces the frames of a reloaded canvas and releases ids it no longer holds', async () => {
+  const gone = store.createFrame(canvas.id, { name: 'Gone' }, 'Ada')!
+  const current = { ...frame, name: 'Current' }
+  const reloaded = { ...canvas, frames: [current] }
+  store.init([reloaded])
+  expect(store.getFrame(frame.id)).toBe(current)
+  expect(store.getFrame(gone.id)).toBeUndefined()
+
+  const other = store.createCanvas('Other')
+  const reused = store.createFrame(other.id, { id: gone.id, name: 'Reused' }, 'Grace')!
+  expect(reused).toBeDefined()
+  expect(store.getFrame(gone.id)).toBe(reused)
+  expect(store.createFrame(other.id, { id: frame.id, name: 'Duplicate' }, 'Grace')).toBeUndefined()
+  expect(store.adoptFrame(other.id, frame)).toBeUndefined()
+  expect(store.setThumbnail(other.id, frame.id)).toBeUndefined()
+  const reader = await store.frameViewReader(reloaded, [frame.id, gone.id], () => false)
+  expect(reader.read(frame.id)).toBe(current)
+  expect(reader.read(gone.id)).toBeUndefined()
 })
 
 describe('a savepoint', () => {
