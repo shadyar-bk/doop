@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, nextFrames, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 /* ⇧2 fits the selection into the part of the stage the panels leave open,
@@ -32,6 +32,16 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     }))
   }
 
+  // Let the panel layout and its refit commit before checking the final zoom.
+  async function fittedFrame() {
+    await nextFrames(page)
+    await waitForFrameZoom(page, 1)
+    return page.$eval('[data-frame-surface]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, right: r.right }
+    })
+  }
+
   /** select the frame with the Inspector and Agents open, press ⇧2 and
    *  return where the frame landed */
   async function fitWithPanelsOpen() {
@@ -42,11 +52,7 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     await page.keyboard.down('Shift')
     await page.keyboard.press('Digit2')
     await page.keyboard.up('Shift')
-    await new Promise((r) => setTimeout(r, 300))
-    return page.$eval('[data-frame-surface]', (el) => {
-      const r = el.getBoundingClientRect()
-      return { left: r.left, right: r.right }
-    })
+    return fittedFrame()
   }
 
   it('keeps the fitted frame clear of the side panels and centred between them', async () => {
@@ -62,10 +68,9 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     await page.waitForSelector('[aria-label="Account"]')
     /* the link opens the Inspector, whose header offers to close it */
     await page.waitForFunction(() => document.querySelectorAll('[data-slot="panel"]').length >= 2)
-    await new Promise((r) => setTimeout(r, 300))
-    const frame = await page.$eval('[data-frame-surface]', (el) => el.getBoundingClientRect().right)
+    const frame = await fittedFrame()
     const area = await openArea()
-    expect(frame).toBeLessThan(area.right)
+    expect(frame.right).toBeLessThan(area.right)
   })
 
   it('docked: the stage fills the gap between the columns and fits there', async () => {
@@ -91,9 +96,8 @@ describe.skipIf(!findBrowserPath())('zoom to selection with the panels open', ()
     await showCanvasPage(page, [WIDE], '?frame=wide')
     await page.waitForSelector('[aria-label="Account"]')
     await page.waitForFunction(() => document.querySelectorAll('[data-slot="panel"]').length >= 2)
-    await new Promise((r) => setTimeout(r, 300))
-    const frame = await page.$eval('[data-frame-surface]', (el) => el.getBoundingClientRect().right)
+    const frame = await fittedFrame()
     const stage = await page.$eval('.stage', (el) => el.getBoundingClientRect().right)
-    expect(frame).toBeLessThan(stage)
+    expect(frame.right).toBeLessThan(stage)
   })
 })

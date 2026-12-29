@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { editingFrame, pagePerTest } from './browser'
+import { editingFrame, pagePerTest, waitForFrameZoom } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 /* While a frame's text is being edited the canvas lifts its shield, so a
@@ -89,7 +89,7 @@ describe.skipIf(!findBrowserPath())('zooming over a frame being edited', { timeo
     await wheelWith('Control', shield, -40)
     await wheelWith('Control', shield, -40)
     expect((await surface()).width / start).toBeGreaterThan(1.9)
-    await new Promise((r) => setTimeout(r, 400))
+    await waitForFrameZoom(page, 1)
     const at = await editText()
     const before = (await surface()).width
     await wheelWith('Control', at, -20)

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, waitForFrameZoom } from './browser'
 import type { Canvas, Frame } from '../shared/types'
 
 /* the part of the rulers fixture's harness used here (rulers.browser.test.ts
@@ -53,8 +53,7 @@ describe.skipIf(!findBrowserPath())('a dragged frame', { timeout: 60_000 }, () =
       (viewport) => (window as unknown as { rulersHarness: Harness }).rulersHarness.viewport(viewport),
       { x: CORNER.x, y: CORNER.y, zoom },
     )
-    /* the layout zoom follows 250ms after the camera stops */
-    await new Promise((r) => setTimeout(r, 450))
+    await waitForFrameZoom(page, 1)
   }
 
   const surfaceBox = () =>
