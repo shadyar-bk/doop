@@ -14,11 +14,19 @@ vi.mock('../server/db/persist.ts', () => ({
 
 import * as actions from '../server/actions.ts'
 import { compactFrameHtml, createComponentFromHtml, updateComponent } from '../server/componentActions.ts'
-import { alignParts, attrOf, parseTemplateRoot, templateElements } from '../server/componentEngine.ts'
+import {
+  alignParts,
+  attrOf,
+  contextOfDefs,
+  parseTemplateRoot,
+  reconcileInstance,
+  templateElements,
+} from '../server/componentEngine.ts'
 import { whenIdle } from '../server/propagation.ts'
 import { store } from '../server/store.ts'
 import type { Actor } from '../shared/types.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { blankComponent } from '../shared/framePipeline.ts'
 
 /*
  * A part key is how an instance's overrides find their element. Agent reports (2026-11-11):
@@ -106,6 +114,39 @@ describe('a keyless element added to a main', () => {
   })
 })
 
+describe('matching the children of an edited instance', () => {
+  const item = (key: string, text = key) => `<li data-doop-part="${key}">${text}</li>`
+
+  function changes(before: string, after: string) {
+    const def = {
+      ...blankComponent(() => 'clist00001', { name: 'List', by: 'Tester' }),
+      rev: 1,
+      template: `<ul data-doop-part="root">${before}</ul>`,
+    }
+    const edited = parseTemplateRoot(
+      `<ul data-doop-part="root" data-doop-instance="${def.id}" data-doop-rev="1" data-doop-id="abc123">${after}</ul>`,
+    )!
+    return reconcileInstance(
+      edited,
+      contextOfDefs(() => [def]),
+    )?.overrides.parts
+  }
+
+  it('hides omitted children and keeps edits on the following keys', () => {
+    expect(changes(item('a') + item('b') + item('c'), item('a') + item('c', 'edited'))).toEqual({
+      b: { hidden: true },
+      c: { text: 'edited' },
+    })
+  })
+
+  it('diffs against the first duplicate but checks the order of every occurrence', () => {
+    const before = item('a') + item('b') + item('a')
+    expect(changes(before, item('a', 'first') + item('b') + item('a', 'last'))).toEqual({ a: { text: 'first' } })
+    const moved = item('a') + item('a') + item('b')
+    expect(changes(before, moved)).toEqual({ root: { html: moved } })
+  })
+})
+
 describe('a main read back in short form and saved', () => {
   it('keeps the keys of the instances nested in it, so nothing about the component changes', () => {
     const { canvas, def } = footer()
@@ -165,6 +206,15 @@ describe('slot identity across a main rewrite', () => {
       actionsSlot + '<div data-doop-part="b">Note</div><div data-doop-part="c" data-doop-slot="info"></div>'
     const after = `<div data-doop-slot="info"></div>${unkeyed}<div>Note</div>`
     expect(alignedKeys(before, after)).toEqual(['c', 'a', 'b'])
+  })
+
+  it('takes unclaimed keys in order within each tag, skipping explicit keys and moved slots', () => {
+    const before =
+      '<div data-doop-part="b"></div><p data-doop-part="c"></p>' +
+      actionsSlot +
+      '<div data-doop-part="d"></div><div data-doop-part="e"></div>'
+    const after = `<p></p><div></div><div data-doop-part="b"></div><div></div>${unkeyed}<div></div>`
+    expect(alignedKeys(before, after)).toEqual(['c', 'd', 'b', 'e', 'a', undefined])
   })
 
   it('matches across host tag changes but respects a key written on the slot or claimed elsewhere', () => {

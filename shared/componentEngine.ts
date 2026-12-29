@@ -1110,17 +1110,19 @@ function diffPart(
   }
 
   const baseKeys = baseKids.map((kid) => attrOf(kid, DOOP_ATTR.part))
-  const incomingKeys = incomingKids.map((kid) => attrOf(kid, DOOP_ATTR.part))
-  const baseSet = new Set(baseKeys)
-  const keysKnown = incomingKeys.every((kidKey) => kidKey && baseSet.has(kidKey))
+  const incomingByKey = new Map<string, Element>()
   let order = 0
-  const inOrder = incomingKeys.every((kidKey) => {
+  const inOrder = incomingKids.every((kid) => {
+    const kidKey = attrOf(kid, DOOP_ATTR.part)
+    if (!kidKey) return false
     const at = baseKeys.indexOf(kidKey, order)
     if (at === -1) return false
     order = at + 1
+    /* Count every occurrence for order, but diff against the first match. */
+    if (!incomingByKey.has(kidKey)) incomingByKey.set(kidKey, kid)
     return true
   })
-  if (!keysKnown || !inOrder || directText(base) !== directText(incoming)) {
+  if (!inOrder || directText(base) !== directText(incoming)) {
     /* moved, added or rewritten children: keep exactly what they made,
        for this element alone. The instance stays linked everywhere else. */
     into.html = compactChildren(incoming, ctx)
@@ -1131,7 +1133,7 @@ function diffPart(
   for (const baseKid of baseKids) {
     const kidKey = attrOf(baseKid, DOOP_ATTR.part)
     if (!kidKey) continue
-    const match = incomingKids.find((kid) => attrOf(kid, DOOP_ATTR.part) === kidKey)
+    const match = incomingByKey.get(kidKey)
     if (!match) {
       mergeInto(state, kidKey, { hidden: true })
       continue
@@ -2286,25 +2288,25 @@ function alignWith(next: Element, previous: Element | undefined, written: Set<st
   carryPartKey(next, previous, written)
   if (isNestedInstance(next) || isNestedInstance(previous)) return
   const oldKids = elementKids(previous)
+  if (!oldKids.length) return
   const oldByKey = new Map<string, Element>()
+  const freeByTag = new Map<string, { kids: Element[]; index: number }>()
   for (const kid of oldKids) {
     const key = attrOf(kid, DOOP_ATTR.part)
     if (key) oldByKey.set(key, kid)
+    if (key && written.has(key)) continue
+    const group = freeByTag.get(kid.tagName)
+    if (group) group.kids.push(kid)
+    else freeByTag.set(kid.tagName, { kids: [kid], index: 0 })
   }
-  const free = oldKids.filter((kid) => {
-    const key = attrOf(kid, DOOP_ATTR.part)
-    return !key || !written.has(key)
-  })
-  const seenOfTag = new Map<string, number>()
   for (const kid of elementKids(next)) {
     const key = attrOf(kid, DOOP_ATTR.part)
     if (key) {
       alignWith(kid, oldByKey.get(key), written)
       continue
     }
-    const index = seenOfTag.get(kid.tagName) ?? 0
-    seenOfTag.set(kid.tagName, index + 1)
-    alignWith(kid, free.filter((candidate) => candidate.tagName === kid.tagName)[index], written)
+    const group = freeByTag.get(kid.tagName)
+    if (group) alignWith(kid, group.kids[group.index++], written)
   }
 }
 
