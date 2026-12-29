@@ -43,6 +43,15 @@ type DragRect = { id: string; x: number; y: number; width: number; height: numbe
 export type SendDrag = (id: string, rect: DragRect) => void
 export type DragTarget = 'surface' | 'title' | ResizeHandle
 
+/* Look up each member in the same live snapshot, in press order. A short
+   selection can scan directly without indexing the entire canvas. */
+function frameLookup(frames: Frame[], count: number) {
+  if (count <= 8) return (id: string) => frames.find((f) => f.id === id)
+  const byId = new Map<string, Frame>()
+  for (const f of frames) byId.set(f.id, f)
+  return (id: string) => byId.get(id)
+}
+
 interface FrameDragOptions {
   frame: Frame
   surfaceRef: React.RefObject<HTMLDivElement | null>
@@ -192,10 +201,18 @@ export function useFrameDrag({
        Layers-panel selection may hold one); a resize is this frame only */
     const frames = currentPageCanvas()?.frames ?? []
     const selectedIds = mode === 'move' ? useStore.getState().selectedIds : [frame.id]
+    const selected = selectedIds.length === 1 ? null : new Set(selectedIds)
     const group = frames
-      .filter((f) => selectedIds.includes(f.id) && !f.locked)
+      .filter((f) => (selected ? selected.has(f.id) : f.id === selectedIds[0]) && !f.locked)
       .map((f) => ({ id: f.id, preview: f, restore: f, orig: { x: f.x, y: f.y, width: f.width, height: f.height } }))
     const groupById = new Map(group.map((g) => [g.id, g]))
+    // A move owns position only. A simultaneous rename or resize must neither
+    // become the position to restore nor be undone with our preview.
+    const changedByPeer = (f: Frame, preview: Frame) =>
+      f !== preview &&
+      (f.x !== preview.x ||
+        f.y !== preview.y ||
+        (mode === 'resize' && (f.width !== preview.width || f.height !== preview.height)))
     const world = stage?.querySelector('.world') ?? null
     /* a standalone element is one thing on the canvas: a drag of it alone
        can land in a frame, and can be called off */
@@ -231,30 +248,32 @@ export function useFrameDrag({
       window.removeEventListener('keyup', onKey, true)
       unsubscribe()
       if (imageAtPress) setImageDrag(null)
-      const current = useStore.getState().canvas
-      const revoked = !canEditOpenCanvas(useStore.getState())
+      const state = useStore.getState()
+      const revoked = !canEditOpenCanvas(state)
+      const findLive = frameLookup(state.canvas?.id === frame.canvasId ? state.canvas.frames : [], group.length)
+      const patches: Record<string, typeof orig> = Object.create(null)
       for (const g of group) {
+        const f = findLive(g.id)
         if (revoked) {
-          // Retire queued broadcasts and undo only our own preview. A rejoin
-          // can replace the frame even when its coordinates are identical.
+          // A rejoin can replace a preview even at identical coordinates.
           dragSenders.delete(g.id)
-          if (g.preview !== g.restore && current?.frames.includes(g.preview)) {
-            const { x, y, width, height } = g.restore
-            useStore.getState().patchFrameLocal(g.id, { x, y, width, height })
-          }
+          if (f !== g.preview || g.preview === g.restore) continue
+        } else if (!f || changedByPeer(f, g.preview)) {
+          dragSenders.delete(g.id)
           continue
         }
-        if (current?.id !== frame.canvasId || !current.frames.some((f) => f.id === g.id)) continue
-        useStore.getState().patchFrameLocal(g.id, g.orig)
-        /* peers followed the drag's broadcasts: they follow it back too */
-        sendDrag(g.id, { id: g.id, ...g.orig })
+        const { x, y } = g.restore
+        const { width, height } = mode === 'move' ? f : g.restore
+        patches[g.id] = { x, y, width, height }
+        if (!revoked) sendDrag(g.id, { id: g.id, x, y, width, height })
       }
+      if (Object.keys(patches).length) state.patchFramesLocal(patches, [])
+      else state.setSnapGuides([])
       /* nothing was ever written for the copies: the local stand-ins just go */
       copies.remove()
       setDragging(false)
       setShapeMoving(false)
       if (altHeld) setDuping(false)
-      useStore.getState().setSnapGuides([])
       setDropTarget(null)
     }
     const onKey = (ev: KeyboardEvent) => {
@@ -334,7 +353,7 @@ export function useFrameDrag({
         const g = groupById.get(f.id)
         if (!g) {
           if (!f.hidden) others.push(f)
-        } else if (f !== g.preview) {
+        } else if (changedByPeer(f, g.preview)) {
           // A peer moved this frame between pointer events.
           g.restore = f
         }
@@ -371,10 +390,13 @@ export function useFrameDrag({
           })
         } else useStore.getState().patchFramesLocal({ [frame.id]: { x, y, width, height } }, snapped.guides)
       }
-      const live = useStore.getState().canvas?.frames ?? []
+      const findLive = frameLookup(useStore.getState().canvas?.frames ?? [], group.length)
       for (const g of group) {
-        const f = live.find((x) => x.id === g.id)
-        if (!f) continue
+        const f = findLive(g.id)
+        if (!f) {
+          dragSenders.delete(g.id)
+          continue
+        }
         g.preview = f
         sendDrag(f.id, { id: f.id, x: f.x, y: f.y, width: f.width, height: f.height })
       }
@@ -452,13 +474,17 @@ export function useFrameDrag({
           setImageDrag({ src: imageSrc, box: imageNow, style: imageStyle, until: html })
         } else setImageDrag(null)
       }
+      const findLive = frameLookup(live, group.length)
       const updates: FrameUpdate[] = []
       /* a click leaves every frame where it was: nothing to save, and no
          update for the room to announce. A drag under the click threshold
          still changed the frame on every move, so what counts is the rect */
       for (const g of group) {
-        const f = live.find((x) => x.id === g.id)
-        if (!f) continue
+        const f = findLive(g.id)
+        if (!f) {
+          dragSenders.delete(g.id)
+          continue
+        }
         // A delayed move must never restore the size from before a peer's resize.
         if (mode === 'move') {
           if (f.x !== g.orig.x || f.y !== g.orig.y)
