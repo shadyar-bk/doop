@@ -34,7 +34,23 @@ const NOT_CANDIDATES = new Set([
   'link',
 ])
 
-function collectShapes(frames: readonly CandidateFrame[]): {
+/* A review only reports groups of blocks. A leaf's shape ends in (), a parent's in )), so they
+   cannot match. The exception is a parent whose only children are styles or scripts: measureTree
+   counts them in its size but omits them from its shape. Let the full ranking decide then too. */
+function mayRepeatBlocks(elements: Element[], minimum: number): boolean {
+  let blocks = 0
+  for (const el of elements) {
+    const child = el.childNodes.find(isElement)
+    if (!child) continue
+    if (child.tagName === 'style' || child.tagName === 'script' || ++blocks >= minimum) return true
+  }
+  return false
+}
+
+function collectShapes(
+  frames: readonly CandidateFrame[],
+  minimumBlocks = 0,
+): {
   shapes: Map<string, Occurrence[]>
   sizes: Map<Element, number>
 } {
@@ -42,8 +58,8 @@ function collectShapes(frames: readonly CandidateFrame[]): {
   const sizes = new Map<Element, number>()
   for (const frame of frames) {
     if (frame.demo) continue
-    const doc = parse(frame.html, { sourceCodeLocationInfo: true })
-    const measured = measureTree(doc)
+    const doc = parse(frame.html)
+    const elements: Element[] = []
     const stack: Tree.ChildNode[] = [...doc.childNodes]
     for (let node = stack.pop(); node; node = stack.pop()) {
       if (!isElement(node)) continue
@@ -51,7 +67,11 @@ function collectShapes(frames: readonly CandidateFrame[]): {
       if (node.tagName === 'svg' || node.tagName === 'head' || node.tagName === 'style' || node.tagName === 'script')
         continue
       pushAll(stack, node.childNodes)
-      if (NOT_CANDIDATES.has(node.tagName)) continue
+      if (!NOT_CANDIDATES.has(node.tagName)) elements.push(node)
+    }
+    if (minimumBlocks && !mayRepeatBlocks(elements, minimumBlocks)) continue
+    const measured = measureTree(doc)
+    for (const node of elements) {
       const info = measured.get(node)
       /* something worth naming: styled, or more than a lone tag */
       if (!info?.shape || (info.size < 2 && !attrOf(node, 'class'))) continue
@@ -111,7 +131,22 @@ export function findComponentCandidates(
   minOccurrences = 2,
   minFrames = 1,
 ) {
-  const { shapes, sizes } = collectShapes(frames)
+  return ranked(collectShapes(frames), limit, minOccurrences, minFrames)
+}
+
+/** Review one frame. Single elements still compete for a place before the cutoff. */
+export function repeatedBlocks(frame: CandidateFrame, limit: number, minOccurrences: number) {
+  return ranked(collectShapes([frame], minOccurrences), limit, minOccurrences, 1).filter(
+    (candidate) => candidate.elements_each >= 2,
+  )
+}
+
+function ranked(
+  { shapes, sizes }: ReturnType<typeof collectShapes>,
+  limit: number,
+  minOccurrences: number,
+  minFrames: number,
+) {
   const groups = [...shapes]
     .filter(([, occurrences]) => occurrences.length >= minOccurrences)
     .map(([shape, occurrences]) => ({ shape, occurrences, size: sizes.get(occurrences[0]!.el) ?? 1 }))

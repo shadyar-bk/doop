@@ -26,6 +26,7 @@ const { store } = await import('../server/store.ts')
 const { renderedHtml } = await import('./rendered.ts')
 const { componentWriteNotes, runComponentTool } = await import('../server/componentTools.ts')
 const { reviewWrittenFrame, streamChunkNotes } = await import('../server/frameReview.ts')
+const { findComponentCandidates, repeatedBlocks } = await import('../server/componentCandidates.ts')
 const { componentSystemPlan } = await import('../server/reuseNotes.ts')
 
 /**
@@ -124,6 +125,25 @@ describe('reuse notes on frame writes', () => {
     )
     expect(notes).toEqual([expect.stringContaining('this canvas has no design tokens')])
     expect(await write(store.createCanvas('bare', 'kevin').id, page(`<p style="color:#111">x</p>`))).toEqual([])
+  })
+})
+
+describe('repeated blocks in a frame review', () => {
+  const leaf = '<div class="card"></div>'
+  const block = '<article><span>Title</span></article>'
+  it.each([
+    ['a flat list', `<main>${leaf.repeat(500)}</main>`, 0],
+    ['two nested copies', block.repeat(2), 0],
+    ['three nested copies', block.repeat(3), 1],
+    ['leaves taking both top places', leaf.repeat(9) + '<i class="dot"></i>'.repeat(8) + block.repeat(3), 0],
+    ['a style hidden from the shape', leaf.repeat(2) + '<div class="card"><style></style></div>', 1],
+    ['a script hidden from the shape', leaf.repeat(2) + '<div class="card"><script></script></div>', 1],
+    ['implicitly closed paragraphs', '<p><span>Label</span>'.repeat(3), 1],
+  ] as const)('matches the full ranking for %s', (_, body, count) => {
+    const frame = { id: 'example', name: 'Example', html: page(body) }
+    const full = findComponentCandidates([frame], 2, 3).filter((candidate) => candidate.elements_each >= 2)
+    expect(full).toHaveLength(count)
+    expect(repeatedBlocks(frame, 2, 3)).toEqual(full)
   })
 })
 
