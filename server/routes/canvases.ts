@@ -2,6 +2,8 @@ import { compactBrowserPage } from '../browserSource.ts'
 import { sendCanvas } from '../canvasJson.ts'
 import { reportViewResults } from '../componentRenderReports.ts'
 import { parse as parseQuery } from 'node:querystring'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { frameForViewers, healPartialHtml } from '../actions/playback.ts'
 import { htmlLoaded } from '../frameHtml.ts'
 import { viewMode } from '../../shared/frameViews.ts'
@@ -51,6 +53,8 @@ import { userActor, requireCanvas, ROLE_DENIED } from '../middleware/canvasAcces
 import { agentsInRoom } from '../realtime/presence.ts'
 import { joinMark } from '../realtime/access.ts'
 import { loadActorTicket, loadCanvas, loadCanvasContent } from '../middleware/canvasLoading.ts'
+
+const gzipPage = promisify(gzip)
 
 export function mountCanvasResourceRoutes(app: express.Express): void {
   /* the custom agents a canvas's team has: its workspace's, or its owner's (the
@@ -250,16 +254,31 @@ export function mountCanvasRoutes(app: express.Express): void {
         : { ...written, html: healPartialHtml(written.html) }
       return frameView(visible, resources, mode, streaming, renderer)
     })
-    if (mode === 'source' && renderer === 'worker' && canvas.components?.length) {
-      await compactBrowserPage(canvas.id, page.views, canvas.components)
+    const { components } = canvas
+    const compact = mode === 'source' && renderer === 'worker' && components?.length
+    if (compact) await compactBrowserPage(canvas.id, page.views, components)
+    if (res.closed) return
+
+    const body = Buffer.from(JSON.stringify(page))
+    const compress =
+      body.length >= 1024 &&
+      req.method !== 'HEAD' &&
+      !res.hasHeader('Content-Encoding') &&
+      req.acceptsEncodings('gzip', 'identity') === 'gzip'
+    const zipped = compress ? await gzipPage(body, { level: 3 }) : undefined
+    // Both compaction and gzip give membership and the actor revision time to change.
+    if (compact || zipped) {
       if (res.closed || !(await requireCanvas(req, res, canvas.id, 'view'))) return
+      if (res.closed) return
       if (store.getCanvas(canvas.id) !== canvas) return res.status(404).json({ error: 'not found' })
-      if (durable && durable.revision !== revision())
-        page.views = page.views.map(({ frameId }) => ({ frameId, kind: 'unavailable' }))
     }
+    res.set('Cache-Control', 'private, no-store').vary('Accept-Encoding')
+    if (durable && durable.revision !== revision())
+      return res.json({ ...page, views: page.views.map(({ frameId }) => ({ frameId, kind: 'unavailable' })) })
     const retry = renderer === 'server' && mode === 'source' ? req.get('X-Doop-Render-Fallback') : undefined
-    if (!durable || durable.revision === revision()) reportViewResults(canvas.id, page.views, retry)
-    res.set('Cache-Control', 'private, no-store').json(page)
+    reportViewResults(canvas.id, page.views, retry)
+    if (zipped) res.set('Content-Encoding', 'gzip')
+    res.type('json').send(zipped ?? body)
   })
 
   app.get('/api/canvases/:id/frame-statuses', loadCanvasContent, async (req, res) => {
